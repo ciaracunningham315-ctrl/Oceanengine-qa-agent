@@ -1,4 +1,5 @@
 import { projectById, registry } from "./config.js";
+import { preparationChecklist } from "./conversation-guidance.js";
 import type { Identity, ProjectId, PublicTitleMatch, Route, SharedTopic } from "./types.js";
 
 const clarificationTopics: Record<SharedTopic, {
@@ -154,6 +155,8 @@ export function insufficientEvidenceAnswer(route: Route, searchedProjects: reado
   if (scope) {
     paragraphs.push(`请从 ${scope} 官方规则中心或帮助中心核对对应站点的现行规则，或向该平台的业务对接团队确认。`);
   }
+  const checklist = preparationChecklist(route.query);
+  if (checklist) paragraphs.push(checklist);
   paragraphs.push(`如已有正式公告或经授权的资料，可联系 ${owner} 核实正式口径并反馈补充知识库。建议附上来源链接和适用条件。`);
   return paragraphs.join("\n\n");
 }

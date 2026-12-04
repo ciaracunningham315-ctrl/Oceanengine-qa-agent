@@ -22,6 +22,8 @@
 
 启动器为内部 HTTP 调用生成临时凭证。更换端口可使用 `./dev.sh --rag-port 8101 --harness-port 3101 --web-port 5273`。另起一个实例时指定不同的 `KB_STORAGE_DIR`，每个本地 Qdrant 目录同时只由一个进程打开。
 
+工作台支持 Enter 发送、Shift + Enter 换行。对话记录按演示角色存于当前浏览器，左侧项目用于归档与筛选。问答服务根据问题内容确定业务线。
+
 ## 模型配置
 
 启用在线生成时，复制 `.env.example` 为 `.env`，填写自己可访问的 Chat Completions 服务地址、模型 ID 和对应的凭证。在线向量与重排可以分别开启。
@@ -80,6 +82,6 @@
 
 运行问答与评测可直接使用仓内套件。另行采集时，先在工程根目录安装采集依赖 `npm install --no-save --package-lock=false playwright turndown turndown-plugin-gfm`，再运行 `npx playwright install chromium`。两份采集脚本通过 `KB_MATERIALS_DIR` 选择目录，默认使用 `.runtime/collection/`。其中 `原始文档/` 存放自备种子，`全文文档/` 和 `纯文本知识库/` 存放采集输出。`node collect_oceanengine.cjs --help` 查看选项，`--plan` 离线检查已有种子。
 
-本次实现使用 LlamaIndex 的 Qdrant 过滤适配器，其 IN 操作映射为 Qdrant 的 MatchAny。中文 BM25、加权倒数排名融合、表格保护和版本治理在工程内实现。模型按本轮允许的证据生成，工具调度由网关控制；SSE 先发布经过筛选的过程事件，引用核验完成后再发布最终答案。
+本次实现使用 LlamaIndex 的 Qdrant 过滤适配器，其 IN 操作映射为 Qdrant 的 MatchAny。中文 BM25、加权倒数排名融合、表格保护和版本治理在工程内实现。问候和常见投放指标等通用问题直接回答。业务问题由网关选择工具，模型按本轮允许的证据生成。SSE 在处理期间发送业务进度，在权限与引用核验完成后分段发送答案，最后返回完整结果。
 
 桌面工作台的提示输入和证据抽屉参考了 [beUI 交互组件](https://beui.dev/)；实际界面采用工程内的 React 组件和 CSS。

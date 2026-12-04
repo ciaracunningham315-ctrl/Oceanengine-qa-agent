@@ -115,6 +115,13 @@ const post = (path: string, value: object, extraHeaders: Record<string, string> 
 });
 const chat = (query: string, fields: Record<string, unknown> = {}) => post("/api/chat", { query, user_role: "general_ops", ...fields });
 
+function parseSse(text: string) {
+  return text.trim().split(/\n\n/).map(block => ({
+    event: block.match(/^event: (.+)$/m)?.[1],
+    value: JSON.parse(block.match(/^data: (.+)$/m)?.[1] ?? "{}"),
+  }));
+}
+
 test("clarification performs no knowledge search and resumes in the same role and session", async () => {
   const start = calls.length;
   const clarification = await (await chat("全域投放成本保障要多少单，修改ROI的间隔以及回传周期是多少？")).json();
@@ -131,23 +138,51 @@ test("clarification performs no knowledge search and resumes in the same role an
   assert.deepEqual(latest?.body.user_acl, ["public", "general_ops"]);
 });
 
+test("SSE sends trace before the checked answer and the answer chunks reconstruct the JSON result", async () => {
+  const query = "巨量本地推成本保障对有效成交订单数有什么要求？";
+  const response = await post("/api/chat", { query }, { Accept: "text/event-stream" });
+  assert.equal(response.headers.get("x-accel-buffering"), "no");
+  assert(response.body);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const first = await reader.read();
+  assert.match(first.value ?? "", /^event: trace/m);
+  let text = first.value ?? "";
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    text += next.value;
+  }
+  const frames = parseSse(text);
+  const firstAnswer = frames.findIndex(frame => frame.event === "answer_start");
+  assert(firstAnswer > 0);
+  assert(frames.slice(0, firstAnswer).every(frame => frame.event === "trace"));
+  assert.equal(frames.at(-1)?.event, "final");
+  const deltas = frames.slice(firstAnswer + 1, -1);
+  assert(deltas.length > 1 && deltas.every(frame => frame.event === "answer_delta"));
+  const streamed = frames.at(-1)?.value;
+  assert.equal(deltas.map(frame => frame.value.text).join(""), streamed.answer);
+  assert.deepEqual(frames[firstAnswer].value.citations, streamed.citations);
+  const plain = await (await chat(query)).json();
+  assert.equal(streamed.answer, plain.answer);
+  assert.deepEqual(streamed.citations, plain.citations);
+});
+
 test("ACL denial runs at most three searches, publishes only safe trace frames, and isolates role replay", async () => {
   const start = calls.length;
   const response = await chat("请查巨量广告内部受限协议", { stream: true });
   assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
   const sse = await response.text();
   assert(!sse.includes(hidden));
-  const frames = sse.trim().split(/\n\n/).map(block => ({
-    event: block.match(/^event: (.+)$/m)?.[1],
-    value: JSON.parse(block.match(/^data: (.+)$/m)?.[1] ?? "{}"),
-  }));
+  const frames = parseSse(sse);
   const final = frames.at(-1)?.value;
   assert.equal(frames.at(-1)?.event, "final");
   assert.equal(final.action, "acl_deny_no_leak");
   assert.equal(final.backend, "deterministic");
   assert.deepEqual(final.citations, []);
   assert.match(final.answer, /赵敏/);
-  assert.deepEqual(final.trace, frames.slice(0, -1).map(frame => frame.value));
+  assert.deepEqual(final.trace, frames.filter(frame => frame.event === "trace").map(frame => frame.value));
+  assert.deepEqual(frames.find(frame => frame.event === "answer_start")?.value.citations, []);
+  assert.equal(frames.filter(frame => frame.event === "answer_delta").map(frame => frame.value.text).join(""), final.answer);
   assert.equal(calls.slice(start).filter(call => call.path === "/kb/search").length, 3);
   assert.equal(calls.slice(start).filter(call => call.path === "/kb/blind-acl-probe").length, 1);
   const logs = await readFile(process.env.HARNESS_TRACE_PATH!, "utf8");

@@ -112,6 +112,23 @@ async function chat(
   }
 }
 
+function* answerChunks(answer: string, hasCitations: boolean): Generator<string> {
+  // Keep whole Markdown lines (and the generated source appendix) together, so
+  // incremental rendering never exposes half a citation or an incomplete index.
+  const appendixStart = hasCitations ? answer.lastIndexOf("\n\n### 引用出处\n") : -1;
+  const body = appendixStart < 0 ? answer : answer.slice(0, appendixStart);
+  let chunk = "";
+  for (const line of body.matchAll(/[^\n]*\n|[^\n]+/g)) {
+    chunk += line[0];
+    if ((line[0] === "\n" && chunk.trim()) || chunk.length >= 256) {
+      yield chunk;
+      chunk = "";
+    }
+  }
+  if (chunk) yield chunk;
+  if (appendixStart >= 0) yield answer.slice(appendixStart);
+}
+
 const app = new Hono();
 
 app.use("/api/*", async (context, next) => {
@@ -149,21 +166,31 @@ app.post("/api/chat", async context => {
   const wantsStream = data.stream ?? context.req.header("Accept")?.includes("text/event-stream");
   if (!wantsStream) return context.json(await chat(current.id, current.session, identity, query, requestSignal));
 
+  context.header("X-Accel-Buffering", "no");
   return streamSSE(context, async stream => {
     const cancelled = new AbortController();
     stream.onAbort(() => cancelled.abort());
+    const signal = AbortSignal.any([requestSignal, cancelled.signal]);
     let writes = Promise.resolve();
     try {
       const result = await chat(
-        current.id, current.session, identity, query, AbortSignal.any([requestSignal, cancelled.signal]),
+        current.id, current.session, identity, query, signal,
         frame => {
           writes = writes.then(() => stream.writeSSE({ event: "trace", data: JSON.stringify(frame) })).catch(() => {});
         },
       );
       await writes;
-      if (!stream.aborted) await stream.writeSSE({ event: "final", data: JSON.stringify(result) });
+      if (signal.aborted) return;
+      // The harness has finished access checks and answer validation. Release
+      // only its public result, never the model's draft or thinking stream.
+      await stream.writeSSE({ event: "answer_start", data: JSON.stringify({ citations: result.citations }) });
+      for (const text of answerChunks(result.answer, result.citations.length > 0)) {
+        if (signal.aborted) return;
+        await stream.writeSSE({ event: "answer_delta", data: JSON.stringify({ text }) });
+      }
+      if (!signal.aborted) await stream.writeSSE({ event: "final", data: JSON.stringify(result) });
     } catch {
-      if (!stream.aborted) await stream.writeSSE({ event: "error", data: JSON.stringify({ error: "harness_unavailable" }) });
+      if (!signal.aborted) await stream.writeSSE({ event: "error", data: JSON.stringify({ error: "harness_unavailable" }) });
     }
   });
 });

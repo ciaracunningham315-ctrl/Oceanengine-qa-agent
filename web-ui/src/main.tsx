@@ -1,19 +1,21 @@
 import {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Reading, CitationBody} from './Reading';
-import {businessText, citationName} from './businessText';
+import {Reading} from './Reading';
+import {Inspector, describeTrace, type EvidenceSelection} from './Inspector';
 import {
-  ArrowUp, ArrowUpRight, BookOpen, ChevronDown, ChevronRight, FileText, GitBranch,
-  History, Layers3, ListTree, Menu, MessageCircle, PanelRight, Plus, ScanText, ShieldCheck, UserRound, X
+  ArrowUp, ArrowUpRight, BookOpen, ChevronDown, ChevronRight, GitBranch,
+  FolderClosed, History, Layers3, Menu, MessageCircle, PanelRight, Plus, ScanText, ShieldCheck, UserRound, X
 } from 'lucide-react';
 import type {ChatResult, TraceEvent, UserRole} from '../../shared/types';
 import {ask, roles} from './client';
 import {Updates} from './Updates';
+import {
+  createConversation, inProject, loadConversations, projectGroups, readPreferences, saveConversation, writePreferences,
+  type Conversation, type ProjectFilter, type Screen, type Turn,
+} from './workspace';
 import './style.css';
+import './workspace.css';
 
-type Screen = 'chat' | 'updates';
-type Turn = {question: string; result?: ChatResult; error?: string; trace: TraceEvent[]};
-type EvidenceSelection = {turn: number; doc?: string};
 
 const starters = [
   {icon: GitBranch, label: '辨明项目', query: '全域投放超成本了，单日要满多少单才有成本保障？'},
@@ -25,20 +27,18 @@ const actionNames: Record<string, string> = {
   surface_conflict_and_escalate: '存在待确认口径', acl_deny_no_leak: '权限受限',
   insufficient_evidence_guide: '需要补充证据', regression_check: '规则核验'
 };
-const stageNames: Record<string, string> = {
-  route: '识别项目', ambiguity: '判断歧义', retrieval: '检索证据', evidence: '核验证据', post_check: '回答校验'
-};
-const backendNames = {llm: '语言模型', extractive: '原文摘录', deterministic: '规则判断'};
-
 function Brand({large = false}: {large?: boolean}) {
   return <span className={large ? 'brand-mark brand-mark-large' : 'brand-mark'} aria-hidden="true">
     <Layers3 size={large ? 31 : 19} strokeWidth={large ? 1.7 : 1.9}/>
   </span>;
 }
 
-function Navigation({screen, role, label, locked, busy, updating, onNavigate, onNew, onRole, onClose}: {
-  screen: Screen; role: UserRole; label?: string; locked: boolean; busy: boolean; updating: boolean;
+function Navigation({screen, role, filter, selected, conversations, storageError, locked, busy, updating,
+  onNavigate, onNew, onRole, onFilter, onOpen, onClose}: {
+  screen: Screen; role: UserRole; filter: ProjectFilter; selected: string;
+  conversations: Conversation[]; storageError: boolean; locked: boolean; busy: boolean; updating: boolean;
   onNavigate: (screen: Screen) => void; onNew: () => void; onRole: (role: UserRole) => void; onClose?: () => void;
+  onFilter: (project: ProjectFilter) => void; onOpen: (id: string) => void;
 }) {
   return <div className="navigation">
     <div className="navigation-head">
@@ -54,12 +54,30 @@ function Navigation({screen, role, label, locked, busy, updating, onNavigate, on
         <History size={18}/>知识更新
       </button>
     </nav>
-    {label && <div className="current-session">
-      <h2>当前会话</h2>
-      <button className="session-link" title={label} disabled={updating} onClick={() => onNavigate('chat')}>
-        <MessageCircle size={15}/><span>{label}</span>
-      </button>
-    </div>}
+    <div className="workspace-sidebar">
+      <section>
+        <h2 title="用于整理对话。问答仍按问题内容判断所属业务线。">项目归档</h2>
+        <nav className="project-list" aria-label="项目归档">
+          {projectGroups.map(([id, name]) =>
+            <button className="session-link" key={id} aria-current={filter === id || undefined} disabled={locked}
+              onClick={() => onFilter(id)}>
+              {id === 'all' ? <Layers3 size={15}/> : <FolderClosed size={15}/>}<span>{name}</span>
+            </button>)}
+        </nav>
+      </section>
+      <section>
+        <h2>对话记录</h2>
+        {conversations.length ? <nav className="history-list" aria-label="对话记录">
+          {conversations.map(conversation =>
+            <button className="session-link" key={conversation.id} title={conversation.turns[0]?.question}
+              aria-current={screen === 'chat' && selected === conversation.id || undefined} disabled={locked}
+              onClick={() => onOpen(conversation.id)}>
+              <MessageCircle size={15}/><span>{conversation.turns[0]?.question}</span>
+            </button>)}
+        </nav> : <p className="history-empty">暂无对话</p>}
+      </section>
+      {storageError && <p className="workspace-warning" role="status">浏览器暂时无法保存对话。</p>}
+    </div>
     <div className="account">
       <div className="role-icon"><UserRound size={17}/></div>
       <div className="role-control">
@@ -82,7 +100,7 @@ function Answer({turn, active, onInspect, onClarify}: {
   useEffect(() => {
     if (active) questionId.current?.scrollIntoView({block: 'start'});
   }, [active]);
-  const stage = turn.trace.at(-1)?.stage;
+  const progress = turn.trace.map(describeTrace).filter(event => event !== null).at(-1);
   return <article className="turn" ref={questionId}>
     <div className="user-line"><div className="user-question">{turn.question}</div></div>
     <div className="answer-line">
@@ -105,86 +123,20 @@ function Answer({turn, active, onInspect, onClarify}: {
           <ChevronRight size={14}/>
         </button>
       </div> : turn.error ? <p className="error answer-error" role="alert">{turn.error}</p> :
-        <div className="pending" role="status"><span className="progress-dot"/>{stage ? (stageNames[stage] ?? '正在处理') + '…' : '正在核验回答…'}</div>}
+        <div className="answer answer-pending" aria-busy="true">
+          <div className="pending" role="status">
+            <span className="progress-dot" aria-hidden="true"/>
+            <span><strong>{turn.answerDraft ? '正在发送回答' : (progress?.title ?? '正在理解问题')}</strong>
+              {!turn.answerDraft && progress?.detail && <small>{progress.detail}</small>}
+            </span>
+          </div>
+          {turn.answerDraft && <div className="markdown"><Reading text={turn.answerDraft} citations={turn.draftCitations ?? []}/></div>}
+          {turn.trace.length > 0 && <button className="evidence-link" onClick={() => onInspect()}>
+            <ScanText size={16}/>查看处理进度<ChevronRight size={14}/>
+          </button>}
+        </div>}
     </div>
   </article>;
-}
-
-function Inspector({turn, selection, onClose}: {turn?: Turn; selection: EvidenceSelection | null; onClose: () => void}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const evidenceList = useRef<HTMLElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const shown = selection !== null;
-  useEffect(() => {
-    const node = dialog.current;
-    if (!node || !shown) return;
-    const compact = window.matchMedia('(max-width: 1090px)');
-    function open() {
-      if (node?.open) node.close();
-      if (compact.matches) {
-        node?.showModal();
-      } else {
-        node?.show();
-      }
-      closeButton.current?.focus({preventScroll: true});
-    }
-    open();
-    compact.addEventListener('change', open);
-    return () => {
-      compact.removeEventListener('change', open);
-      node.close();
-    };
-  }, [shown]);
-  useEffect(() => {
-    if (!selection?.doc) return;
-    const details = Array.from(evidenceList.current?.querySelectorAll('details') ?? [])
-      .find(d => d.dataset.doc === selection.doc);
-    if (details) {
-      details.open = true;
-      details.scrollIntoView({block: 'nearest'});
-      details.querySelector('summary')?.focus({preventScroll: true});
-    }
-  }, [selection]);
-
-  const citations = turn?.result?.citations ?? [];
-  const trace = turn?.result?.trace ?? turn?.trace ?? [];
-  return <dialog ref={dialog} className="inspector-drawer" id="evidence-drawer" aria-labelledby="evidence-heading"
-    onCancel={e => {e.preventDefault(); onClose();}}
-    onKeyDown={e => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    }}>
-    {shown && <>
-      <div className="drawer-head">
-        <h2 id="evidence-heading"><PanelRight size={19}/>证据与轨迹</h2>
-        <button ref={closeButton} className="icon-button" aria-label="关闭证据面板" onClick={onClose}><X size={19}/></button>
-      </div>
-      <div className="inspector" key={selection?.turn}>
-        <section ref={evidenceList}>
-          <h3><FileText size={16}/>引用资料 <span className="count">{citations.length}</span></h3>
-          {!citations.length ? <p className="muted">{turn?.result ? '本轮没有可展示的原文引用。' : '引用将在回答完成后显示。'}</p>
-            : citations.map((citation, i) => <details key={citation.doc_id + ':' + i} className="cite" data-doc={citation.doc_id}>
-              <summary><span className="citation-no">{i + 1}</span><span>{citationName(citation, i)}</span><ChevronRight size={15}/></summary>
-              <CitationBody item={citation} citations={citations}/>
-            </details>)}
-        </section>
-        <section>
-          <h3><ListTree size={16}/>运行轨迹</h3>
-          {!trace.length ? <p className="muted">等待问答请求。</p> : <ol className="timeline">
-            {trace.map((event, i) => <li key={i}>
-              <div><strong>{stageNames[event.stage] ?? '处理进度'}</strong>
-                {event.duration_ms !== undefined && <small>{event.duration_ms} ms</small>}
-              </div>
-              <p>{businessText(event.message)}</p>
-            </li>)}
-          </ol>}
-          {turn?.result?.backend && <p className="engine">生成方式 · {[backendNames[turn.result.backend], turn.result.model].filter(Boolean).join(' / ')}</p>}
-        </section>
-      </div>
-    </>}
-  </dialog>;
 }
 
 function Composer({busy, question, onChange, onSend, editor}: {
@@ -194,32 +146,72 @@ function Composer({busy, question, onChange, onSend, editor}: {
   return <form className="composer" onSubmit={e => {e.preventDefault(); onSend(question);}}>
     <textarea ref={editor} value={question} aria-label="输入业务问题" placeholder="输入你的业务问题…" rows={2} maxLength={3600}
       onChange={e => onChange(e.target.value)} onKeyDown={e => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
           e.preventDefault();
           onSend(question);
         }
       }}/>
-    <footer><small><kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd> 发送</small>
+    <footer><small><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行</small>
       <button className="send solid" disabled={busy || !question.trim()} aria-label={busy ? '生成中' : '发送'}><ArrowUp size={23}/></button>
     </footer>
   </form>;
 }
 
 function App() {
-  const [role, setRole] = useState<UserRole>('general_ops');
-  const [session, setSession] = useState<string>(() => crypto.randomUUID());
+  const [preferences, setPreferences] = useState(readPreferences);
+  const {role, screen} = preferences;
+  const filter = preferences.filters[role] ?? 'all';
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [emptyConversation, setEmptyConversation] = useState(() => createConversation(role, filter, preferences.active[role]));
+  const [loading, setLoading] = useState(true);
+  const [storageError, setStorageError] = useState(false);
   const [question, setQuestion] = useState('');
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [screen, setScreen] = useState<Screen>('chat');
+  const [liveTurn, setLiveTurn] = useState<Turn | null>(null);
   const [scenario, setScenario] = useState(0);
   const [selection, setSelection] = useState<EvidenceSelection | null>(null);
   const [busy, setBusy] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const menuDialog = useRef<HTMLDialogElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement>(null);
   const active = useRef(false);
-  const locked = busy || updateBusy;
+  const locked = loading || busy || updateBusy;
+  const visibleConversations = conversations.filter(item => item.role === role && inProject(item, filter));
+  const conversation = visibleConversations.find(item => item.id === preferences.active[role]) ?? emptyConversation;
+  const turns = liveTurn
+    ? conversation.turns.map(turn => turn.id === liveTurn.id ? liveTurn : turn)
+    : conversation.turns;
+
+  useEffect(() => {
+    let disposed = false;
+    loadConversations().then(items => {
+      if (!disposed) setConversations(items);
+    }, () => {
+      if (!disposed) setStorageError(true);
+    }).finally(() => {
+      if (!disposed) setLoading(false);
+    });
+    return () => {disposed = true;};
+  }, []);
+
+  useEffect(() => {
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [conversation.id, loading, screen]);
+
+  function updatePreferences(next: typeof preferences) {
+    setPreferences(next);
+    try {
+      writePreferences(next);
+    } catch {
+      setStorageError(true);
+    }
+  }
+
+  function recordConversation(next: Conversation, move = false) {
+    setConversations(items => [next, ...items.filter(item => item.id !== next.id)]);
+    void saveConversation(next, move).catch(() => setStorageError(true));
+  }
 
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 730px)');
@@ -241,12 +233,18 @@ function App() {
     setSelection({turn, doc});
   }
 
-  function reset(newRole: UserRole) {
+  function openConversation(nextRole: UserRole, nextFilter: ProjectFilter, existing: Conversation | undefined, nextScreen: Screen) {
+    if (locked || active.current) return;
+    const next = existing ?? createConversation(nextRole, nextFilter);
+    closeMenu();
     setSelection(null);
-    setRole(newRole);
-    setSession(crypto.randomUUID());
-    setTurns([]);
     setQuestion('');
+    if (!existing) setEmptyConversation(next);
+    updatePreferences({
+      role: nextRole, screen: nextScreen,
+      filters: {...preferences.filters, [nextRole]: nextFilter},
+      active: {...preferences.active, [nextRole]: next.id},
+    });
   }
 
   function closeMenu() {
@@ -257,45 +255,75 @@ function App() {
     if ((next === 'updates' && busy) || (next === 'chat' && updateBusy)) return;
     closeMenu();
     if (next !== screen) setSelection(null);
-    setScreen(next);
+    updatePreferences({...preferences, screen: next});
   }
 
   async function send(value: string) {
     const query = value.trim();
     if (!query || active.current || locked) return;
+    const initial: Turn = {id: crypto.randomUUID(), question: query, trace: []};
+    const started = {...conversation, updatedAt: Date.now(), turns: [...conversation.turns, initial]};
+    let progress = initial;
+    function advance(fields: Partial<Turn>) {
+      progress = {...progress, ...fields};
+      setLiveTurn(progress);
+    }
     active.current = true;
     setBusy(true);
     setQuestion('');
-    const index = turns.length;
-    setTurns(old => [...old, {question: query, trace: []}]);
-    const change = (fn: (turn: Turn) => Turn) => setTurns(old => old.map((turn, i) => i === index ? fn(turn) : turn));
+    recordConversation(started);
+    if (preferences.active[role] !== conversation.id) {
+      updatePreferences({...preferences, active: {...preferences.active, [role]: conversation.id}});
+    }
     try {
-      const result = await ask(query, role, session, event => change(turn => ({...turn, trace: [...turn.trace, event]})));
-      change(turn => ({...turn, result}));
-      if (result.session_id) setSession(result.session_id);
+      const result = await ask(query, role, conversation.id,
+        event => advance({trace: [...progress.trace, event]}),
+        (text, citations) => advance({answerDraft: (progress.answerDraft ?? '') + text, draftCitations: citations}));
+      recordConversation({...started, turns: [...conversation.turns, {...initial, result}]});
     } catch (error) {
-      change(turn => ({...turn, error: error instanceof Error ? error.message : '请求失败，请重试。'}));
+      recordConversation({...started, turns: [...conversation.turns, {
+        ...initial, trace: progress.trace, error: error instanceof Error ? error.message : '请求失败，请重试。'
+      }]});
       setQuestion(current => current || query);
     } finally {
+      setLiveTurn(null);
       active.current = false;
       setBusy(false);
     }
   }
 
   const navigation = {
-    screen, role, label: turns[0]?.question, locked, busy, updating: updateBusy, onNavigate: navigate,
+    screen, role, filter, selected: conversation.id, conversations: visibleConversations, storageError,
+    locked, busy, updating: updateBusy, onNavigate: navigate,
     onNew: () => {
-      closeMenu();
-      reset(role);
-      setScreen('chat');
+      openConversation(role, filter, undefined, 'chat');
       requestAnimationFrame(() => editor.current?.focus());
     },
     onRole: (next: UserRole) => {
-      reset(next);
-      closeMenu();
-    }
+      const nextFilter = preferences.filters[next] ?? 'all';
+      const choices = conversations.filter(item => item.role === next && inProject(item, nextFilter));
+      openConversation(next, nextFilter, choices.find(item => item.id === preferences.active[next]) ?? choices[0], screen);
+    },
+    onFilter: (next: ProjectFilter) => {
+      if (next === filter) {
+        navigate('chat');
+        return;
+      }
+      const existing = inProject(conversation, next) && conversation.turns.length ? conversation
+        : conversations.find(item => item.role === role && inProject(item, next));
+      openConversation(role, next, existing, 'chat');
+    },
+    onOpen: (id: string) => openConversation(role, filter, visibleConversations.find(item => item.id === id), 'chat'),
   };
   const composer = <Composer busy={locked} question={question} onChange={setQuestion} onSend={send} editor={editor}/>;
+
+  function moveConversation(project: string) {
+    if (locked || active.current || project === conversation.project) return;
+    recordConversation({...conversation, project}, true);
+    if (filter !== 'all' && filter !== project) {
+      updatePreferences({...preferences, filters: {...preferences.filters, [role]: project}});
+    }
+  }
 
   return <div className="app-shell">
     <aside className="sidebar" aria-label="侧栏"><Navigation {...navigation}/></aside>
@@ -307,6 +335,10 @@ function App() {
           <span className="breadcrumb-root">工作台</span><ChevronRight className="breadcrumb-divider" size={15} aria-hidden="true"/>
           <strong>{screen === 'chat' ? '知识问答' : '知识更新'}</strong>
         </div>
+        {screen === 'chat' && turns.length > 0 && <select className="thread-project-select" aria-label="对话所属项目"
+          title="将当前对话归档到项目" disabled={locked} value={conversation.project} onChange={e => moveConversation(e.target.value)}>
+          {projectGroups.slice(1).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>}
         {screen === 'chat' && turns.length > 0 && <button className="top-evidence outline" aria-expanded={Boolean(selection)} aria-controls="evidence-drawer" onClick={() => {
           if (selection) closeEvidence();
           else inspect(turns.length - 1);
@@ -329,9 +361,9 @@ function App() {
               </div>
             </div>
           </div> : <>
-            <div className="transcript">
+            <div className="transcript" ref={transcript}>
               <div className="reading">
-                {turns.map((turn, i) => <Answer key={i} turn={turn} active={busy && i === turns.length - 1}
+                {turns.map((turn, i) => <Answer key={turn.id} turn={turn} active={busy && i === turns.length - 1}
                   onClarify={i === turns.length - 1 && !locked ? send : undefined} onInspect={doc => inspect(i, doc)}/>)}
               </div>
             </div>

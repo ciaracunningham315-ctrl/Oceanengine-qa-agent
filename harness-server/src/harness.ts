@@ -7,6 +7,7 @@ import { publicPolicyFocus } from "./question-focus.js";
 import { checkAcl, publicTitleMatches, searchKnowledge, versionPair } from "./rag.js";
 import { detectConflict, eligibleEvidence, evidenceForModel, extractiveAnswer, hasNamedPredecessor, isOfficial, matchesDocumentTitle, primaryProjects, quotedDocumentTitle, rankNamedEvidence, recoverGroundedAnswer, scopeHistoricalEvidence, validateModelAnswer, withCitationDetails, type Conflict } from "./evidence.js";
 import type { Action, Backend, ChatResult, Evidence, Identity, ProjectId, Route, SearchResponse, TraceEvent } from "./types.js";
+import { generalConversationAnswer } from "./conversation-guidance.js";
 
 const MAX_SEARCH_ATTEMPTS = 3;
 const MAX_TURNS = 7;
@@ -225,7 +226,10 @@ function createRuntime(route: Route, identity: Identity, sessionId: string, emit
     }
     if (!aclBlocked && !aclFailed && hasPrimary() && eligible().length && modelEnabled && !attemptedModel && !options?.signal?.aborted) {
       attemptedModel = true;
-      emit("evidence", "synthesis_started", "running", "使用本轮合规证据组织回答。", { backend: "llm", provider: model.provider, model: model.id });
+      const documentCount = new Set(eligible().map(item => item.doc_id)).size;
+      emit("evidence", "synthesis_started", "running", "使用本轮合规证据组织回答。", {
+        document_count: documentCount, backend: "llm", provider: model.provider, model: model.id,
+      });
       return requestGroundedModel(context, options, stats => {
         emit("evidence", "completion_retry", "warning", "流式响应没有正文，使用同一模型重新请求一次。", stats);
       }, {
@@ -415,6 +419,11 @@ export async function runChat(
   };
   const start = Date.now();
   emit("route", "routing_started", "running", "正在识别项目和提问意图。");
+  const generalAnswer = generalConversationAnswer(query);
+  if (generalAnswer) {
+    emit("route", "general_conversation", "ok", "本轮提供通用协助，无需查询团队资料。");
+    return { ...local, session_id: sessionId, action: "direct_answer", answer: generalAnswer, citations: [], trace };
+  }
   const route = await decideRoute(query, context.pending, requestSignal, context.recent);
   emit("route", "project_route", "ok", "项目路由已完成。", {
     categories: route.categories, intent: route.intent, project_ids: route.projects, explicit_projects: route.explicit,

@@ -23,6 +23,22 @@ try {
     await mkdir(output, {recursive:true});
     await page.screenshot({path:join(output, '知识问答首页.png')});
   }
+  const editor = page.getByRole('textbox', {name:'输入业务问题'});
+  await editor.fill('你好');
+  await editor.dispatchEvent('keydown', {key:'Enter', keyCode:229, isComposing:true, bubbles:true, cancelable:true});
+  assert.equal(await page.locator('.turn').count(), 0, '候选词确认时不发送');
+  await editor.press('Shift+Enter');
+  assert.match(await editor.inputValue(), /\n$/, 'Shift+Enter 保留换行');
+  const chatResponse = page.waitForResponse(res => res.url().endsWith('/api/chat') && res.request().method() === 'POST');
+  await editor.press('Enter');
+  const helloResponse = await chatResponse;
+  assert.match(helloResponse.headers()['content-type'], /^text\/event-stream/);
+  const stream = await helloResponse.text();
+  assert.match(stream, /event: trace[\s\S]+general_conversation[\s\S]+event: answer_delta[\s\S]+event: final/);
+  await page.locator('.turn .answer').getByText(/你好！我是知序/).waitFor();
+  await page.getByRole('button',{name:'本轮证据与轨迹'}).waitFor();
+  await page.getByRole('button',{name:'新对话'}).click();
+  await page.getByRole('heading',{name:'今天想查什么？'}).waitFor();
   await page.getByRole('button',{name:/辨明项目/}).click();
   await page.getByText('待澄清项目',{exact:true}).waitFor();
   await checkAnswer(page.locator('.turn .answer > .markdown'));
@@ -46,8 +62,23 @@ try {
   }
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'证据与轨迹'}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'本轮证据与轨迹'}).last().waitFor();
+  await page.getByRole('combobox',{name:'对话所属项目'}).selectOption('local_ads');
+  const projects = page.getByRole('navigation',{name:'项目归档'});
+  await projects.getByRole('button',{name:'巨量本地推', exact:true}).click();
+  const history = page.getByRole('navigation',{name:'对话记录'});
+  await history.getByRole('button',{name:/全域投放超成本了/}).waitFor();
+  assert.equal(await history.getByRole('button',{name:'你好',exact:true}).count(), 0, '按项目筛选对话');
+  await page.reload();
+  await page.getByRole('button',{name:'本轮证据与轨迹'}).last().waitFor();
+  assert.equal(await page.locator('.turn').count(),2,'刷新后恢复同一项目中的当前对话');
+  assert.equal(await projects.getByRole('button',{name:'巨量本地推',exact:true}).getAttribute('aria-current'),'true');
+  await projects.getByRole('button',{name:'全部对话',exact:true}).click();
+  await history.getByRole('button',{name:'你好',exact:true}).click();
+  await page.locator('.turn .answer').getByText(/你好！我是知序/).waitFor();
   await page.getByRole('combobox',{name:'演示角色'}).selectOption('ocean_ad_ops');
   assert.equal(await page.locator('.turn').count(),0,'身份切换清空旧回答');
+  assert.equal(await page.getByRole('navigation',{name:'对话记录'}).count(),0,'另一角色看不到第一角色的历史');
   await page.getByRole('button',{name:'知识更新',exact:true}).click();
   await page.locator('.update-panel dd').filter({hasText:'初始版本'}).waitFor();
   if(process.argv.includes('--updates')){
@@ -86,13 +117,15 @@ try {
     const receipt = await page.locator('.ingest [role="status"]').innerText();
     assert.match(receipt,/已录入 .*ingested:/,'保存后返回可追踪文档编号');
   }
-  await page.getByRole('button',{name:'新对话'}).click();
   await page.getByRole('combobox',{name:'演示角色'}).selectOption('general_ops');
+  await page.getByRole('button',{name:'知识问答',exact:true}).click();
+  await page.locator('.turn .answer').getByText(/你好！我是知序/).waitFor();
+  await page.getByRole('button',{name:'新对话'}).click();
   await page.getByRole('button',{name:/查看访问边界/}).click();
   await page.getByText('权限受限',{exact:true}).waitFor();
   await page.locator('.turn').last().getByRole('button',{name:'本轮证据与轨迹'}).click();
   assert.equal(await page.locator('.cite').count(),0,'未授权拒答无受限引用');
   await checkAnswer(page.locator('.turn .answer > .markdown'));
   assert.deepEqual(errors,[],'无浏览器运行时异常');
-  console.log('PASS · 项目澄清与续问、证据引用、轨迹、身份隔离与 ACL 拒答'+(process.argv.includes('--updates')?'、知识更新比较及回退、私有资料录入':''));
+  console.log('PASS · 回车发送与输入法、SSE、对话持久化、项目澄清与归档、证据引用、轨迹、身份隔离与 ACL 拒答'+(process.argv.includes('--updates')?'、知识更新比较及回退、私有资料录入':''));
 } finally {await browser.close();}

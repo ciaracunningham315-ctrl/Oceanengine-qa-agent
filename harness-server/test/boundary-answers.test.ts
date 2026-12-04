@@ -29,6 +29,41 @@ function chat(query: string, role = "general_ops") {
   return runChat(query, identity, "test-session", context);
 }
 
+test("social and general questions bypass knowledge tools at every role", async t => {
+  const calls = routeApi(t);
+  for (const [query, expected] of [
+    ["你好", /^你好！我是知序/],
+    ["你能帮我做什么？", /查巨量广告/],
+    ["ROI 怎么算？", /产出除以投入/],
+    ["全域投放超成本了，先查哪些指标？", /展示成本、点击率和转化率/],
+  ] as const) {
+    const result = await chat(query, "local_ads_ops");
+    assert.equal(result.action, "direct_answer");
+    assert.match(result.answer, expected);
+    assert.deepEqual(result.citations, []);
+    assert.deepEqual(result.trace.map(event => event.event), ["routing_started", "general_conversation"]);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("a greeting does not clear a pending business choice", async t => {
+  const calls = routeApi(t);
+  const route = await decideRoute("全域投放超成本了，单日要满多少单才有成本保障？");
+  assert(route.options?.length);
+  const identity = resolveIdentity("general_ops");
+  assert(identity);
+  const pending = { query: route.query, options: route.options };
+  await runChat("谢谢！", identity, "test-session", {
+    pending,
+    setPending: () => assert.fail("general chat should preserve the pending choice"),
+    setRecent: () => assert.fail("general chat should preserve the recent project"),
+  });
+  assert(calls.every(({ path }) => path === "/kb/route-profiles"));
+  const followUp = await decideRoute("巨量本地推", pending);
+  assert.equal(followUp.continued, true);
+  assert.deepEqual(followUp.projects, ["local_ads"]);
+});
+
 test("clarification explains candidate differences without fetching knowledge", async t => {
   const calls = routeApi(t);
   const result = await chat("投流素材被说是撞审，怎么核对送审记录与违规等级？");
@@ -101,10 +136,11 @@ test("ACL denial uses authenticated scope and registered contacts without disclo
 
 test("missing in-scope evidence identifies the namespace and directs users to policy feedback", async t => {
   const calls = routeApi(t);
-  const result = await chat("巨量广告下一期双倍补贴活动的活动时间、技术服务费返还比例和结算周期是什么？");
+  const result = await chat("你好，巨量广告下一期双倍补贴活动的活动时间、技术服务费返还比例和结算周期是什么？");
   assert.equal(result.action, "insufficient_evidence_guide");
   assert.match(result.answer, /ocean_ad.*未找到.*活动时间.*返还.*结算/);
   assert.match(result.answer, /陈明.*反馈补充知识库/);
+  assert.match(result.answer, /正式名称、活动周期、适用对象和门槛/);
   assert.deepEqual(result.citations, []);
   assert(calls.filter(({ path }) => path === "/kb/search").every(({ body }) => JSON.stringify(body.allowed_projects) === '["ocean_ad"]'));
 });

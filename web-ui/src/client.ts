@@ -16,7 +16,13 @@ export async function api<T>(path: string, data?: object): Promise<T> {
   return (await checked(result)).json();
 }
 
-export async function ask(query: string, role: UserRole, session: string, onTrace: (t:TraceEvent) => void): Promise<ChatResult> {
+export async function ask(
+  query: string,
+  role: UserRole,
+  session: string,
+  onTrace: (trace: TraceEvent) => void,
+  onAnswerDelta?: (text: string, citations: ChatResult['citations']) => void,
+): Promise<ChatResult> {
   const response = await checked(await fetch('/api/chat', {
     method:'POST', headers:{'Content-Type':'application/json',Accept:'text/event-stream'},
     body:JSON.stringify({query,user_role:role,session_id:session,stream:true})
@@ -25,6 +31,7 @@ export async function ask(query: string, role: UserRole, session: string, onTrac
   if (!response.body) throw new Error('服务未返回事件流，请重试。');
   let buffer = '';
   let final: ChatResult | undefined;
+  let citations: ChatResult['citations'] = [];
   function consume(block: string) {
     const lines = block.split(/\r?\n/);
     const event = lines.find(line => line.startsWith('event:'))?.slice(6).trim();
@@ -32,6 +39,8 @@ export async function ask(query: string, role: UserRole, session: string, onTrac
     if (!data) return;
     const payload = JSON.parse(data);
     if (event === 'trace') onTrace(payload);
+    if (event === 'answer_start' && Array.isArray(payload.citations)) citations = payload.citations;
+    if (event === 'answer_delta' && typeof payload.text === 'string') onAnswerDelta?.(payload.text, citations);
     if (event === 'final') final = payload;
     if (event === 'error') throw new Error(payload.message ?? '回答中断，请重试。');
   }

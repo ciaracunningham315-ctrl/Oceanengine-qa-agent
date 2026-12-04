@@ -124,8 +124,6 @@ svg { flex: none; }
 .nav-link { color: var(--text); }
 .nav-link[aria-current="page"] { color: #203da7; background: #e3e8fd; font-weight: 650; }
 .nav-link:not([aria-current]):not(:disabled):hover, .session-link:not(:disabled):hover { background: #e7e7e0; }
-.current-session { padding-top: 18px; border-top: 1px solid var(--line); }
-.current-session h2 { margin: 0 10px 7px; color: var(--muted); font-size: .77rem; font-weight: 550; }
 .session-link { gap: 8px; min-height: 35px; color: var(--text); font-size: .84rem; }
 .session-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-link svg { color: var(--muted); }
@@ -313,6 +311,10 @@ svg { flex: none; }
 .pending { display: flex; align-items: center; gap: 9px; min-height: 32px; color: var(--muted); font-size: .87rem; }
 .progress-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: .35; } }
+.answer-pending .pending { align-items: flex-start; padding-block: 5px; }
+.answer-pending .pending strong { color: var(--ink); font-weight: 650; }
+.answer-pending .pending small { display: block; margin-top: 3px; font-size: .78rem; line-height: 1.5; }
+.answer-pending .progress-dot { flex: none; margin-top: 5px; }
 .composer-dock { padding: 8px 36px 25px; }
 .composer-dock .composer { max-width: var(--reading); margin-inline: auto; }
 
