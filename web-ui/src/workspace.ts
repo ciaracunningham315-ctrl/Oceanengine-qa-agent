@@ -1,8 +1,7 @@
 import type {ChatResult, TraceEvent, UserRole} from '../../shared/types';
-import {projects, roles} from './client';
+import {roles} from './client';
 
 export type Screen = 'chat' | 'updates';
-export type ProjectFilter = string;
 export type Turn = {
   id: string;
   question: string;
@@ -16,7 +15,6 @@ export type Turn = {
 export type Conversation = {
   id: string;
   role: UserRole;
-  project: string;
   updatedAt: number;
   turns: Turn[];
 };
@@ -24,32 +22,25 @@ export type Conversation = {
 export type WorkspacePreferences = {
   role: UserRole;
   screen: Screen;
-  filters: Partial<Record<UserRole, ProjectFilter>>;
   active: Partial<Record<UserRole, string>>;
 };
 
 const preferencesKey = 'zhixu-workspace-v1';
 const conversationStore = 'conversations';
 const validRole = (role: unknown): role is UserRole => typeof role === 'string' && Object.hasOwn(roles, role);
-const validFilter = (project: unknown): project is ProjectFilter => typeof project === 'string' &&
-  (project === 'all' || project === 'unfiled' || Object.hasOwn(projects, project));
 const validId = (id: unknown): id is string => typeof id === 'string' &&
   /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(id);
-
-export const projectGroups = [['all', '全部对话'], ...Object.entries(projects), ['unfiled', '未归档']];
 
 export function readPreferences(): WorkspacePreferences {
   try {
     const saved: Partial<WorkspacePreferences> = JSON.parse(localStorage.getItem(preferencesKey) ?? '{}');
     const active: WorkspacePreferences['active'] = {};
-    const filters: WorkspacePreferences['filters'] = {};
     for (const role of Object.keys(roles).filter(validRole)) {
       if (validId(saved?.active?.[role])) active[role] = saved.active[role];
-      if (validFilter(saved?.filters?.[role])) filters[role] = saved.filters[role];
     }
-    return {role: validRole(saved?.role) ? saved.role : 'general_ops', screen: saved?.screen === 'updates' ? 'updates' : 'chat', active, filters};
+    return {role: validRole(saved?.role) ? saved.role : 'general_ops', screen: saved?.screen === 'updates' ? 'updates' : 'chat', active};
   } catch {
-    return {role: 'general_ops', screen: 'chat', active: {}, filters: {}};
+    return {role: 'general_ops', screen: 'chat', active: {}};
   }
 }
 
@@ -57,12 +48,36 @@ export function writePreferences(preferences: WorkspacePreferences) {
   localStorage.setItem(preferencesKey, JSON.stringify(preferences));
 }
 
-export function createConversation(role: UserRole, project: string, id: string = crypto.randomUUID()): Conversation {
-  return {id, role, project: project === 'all' ? 'unfiled' : project, updatedAt: Date.now(), turns: []};
+export function createConversation(role: UserRole, id: string = crypto.randomUUID()): Conversation {
+  return {id, role, updatedAt: Date.now(), turns: []};
 }
 
-export function inProject(conversation: Conversation, project: ProjectFilter) {
-  return project === 'all' || conversation.project === project;
+export function startOfDay(date: Date): number {
+  const day = new Date(date);
+  return day.setHours(0, 0, 0, 0);
+}
+
+const monthDay = new Intl.DateTimeFormat('zh-CN', {month: 'long', day: 'numeric'});
+const fullDate = new Intl.DateTimeFormat('zh-CN', {year: 'numeric', month: 'long', day: 'numeric'});
+
+export function groupConversations(conversations: Conversation[], now: Date) {
+  const today = startOfDay(now);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const groups = new Map<number, {day: number; label: string; conversations: Conversation[]}>();
+  for (const conversation of [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    const date = new Date(conversation.updatedAt);
+    const day = startOfDay(date);
+    const existing = groups.get(day);
+    if (existing) {
+      existing.conversations.push(conversation);
+    } else {
+      const label = day === today ? '今天' : day === yesterday.getTime() ? '昨天'
+        : (date.getFullYear() === now.getFullYear() ? monthDay : fullDate).format(date);
+      groups.set(day, {day, label, conversations: [conversation]});
+    }
+  }
+  return [...groups.values()];
 }
 
 let connection: Promise<IDBDatabase> | undefined;
@@ -93,17 +108,18 @@ export async function loadConversations(): Promise<Conversation[]> {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const stored = (request.result as Conversation[]).filter(c =>
-        validId(c?.id) && validRole(c?.role) && validFilter(c?.project) && Array.isArray(c?.turns));
-      resolve(stored.map(c => ({
-        ...c,
-        turns: c.turns.map(({answerDraft: _draft, draftCitations: _citations, ...turn}) =>
+        validId(c?.id) && validRole(c?.role) && typeof c.updatedAt === 'number' &&
+        Number.isFinite(new Date(c.updatedAt).getTime()) && Array.isArray(c.turns));
+      resolve(stored.map(({id, role, updatedAt, turns}) => ({
+        id, role, updatedAt,
+        turns: turns.map(({answerDraft: _draft, draftCitations: _citations, ...turn}) =>
           turn.result || turn.error ? turn : {...turn, error: '这次回答没有完成，请重新发送问题。'})
       })).sort((a, b) => b.updatedAt - a.updatedAt));
     };
   });
 }
 
-export async function saveConversation(conversation: Conversation, move = false) {
+export async function saveConversation(conversation: Conversation) {
   const db = await storeConnection();
   return new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(conversationStore, 'readwrite');
@@ -124,8 +140,8 @@ export async function saveConversation(conversation: Conversation, move = false)
         }
       }
       store.put({
-        ...previous,
-        project: move ? conversation.project : previous.project,
+        id: conversation.id,
+        role: conversation.role,
         updatedAt: Math.max(previous.updatedAt, conversation.updatedAt),
         turns: [...turns.values()],
       });

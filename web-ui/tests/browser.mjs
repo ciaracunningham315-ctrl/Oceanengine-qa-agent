@@ -63,19 +63,50 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'证据与轨迹'}).waitFor({state:'hidden'});
   await page.getByRole('button',{name:'本轮证据与轨迹'}).last().waitFor();
-  await page.getByRole('combobox',{name:'对话所属项目'}).selectOption('local_ads');
-  const projects = page.getByRole('navigation',{name:'项目归档'});
-  await projects.getByRole('button',{name:'巨量本地推', exact:true}).click();
   const history = page.getByRole('navigation',{name:'对话记录'});
-  await history.getByRole('button',{name:/全域投放超成本了/}).waitFor();
-  assert.equal(await history.getByRole('button',{name:'你好',exact:true}).count(), 0, '按项目筛选对话');
+  assert.equal(await history.getByRole('group',{name:'今天',exact:true}).getByRole('button').count(),2);
+  assert.equal(await page.getByRole('navigation',{name:'项目归档'}).count(),0);
+  assert.equal(await page.getByRole('combobox',{name:'对话所属项目'}).count(),0);
+  // Restore a previous release's preferences and records with several days of activity.
+  await page.evaluate(async () => {
+    const preferencesKey = 'zhixu-workspace-v1';
+    const preferences = JSON.parse(localStorage.getItem(preferencesKey));
+    localStorage.setItem(preferencesKey, JSON.stringify({...preferences, filters:{general_ops:'local_ads'}}));
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('zhixu-workspace', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction('conversations','readwrite');
+        const store = transaction.objectStore('conversations');
+        const records = store.getAll();
+        records.onsuccess = () => {
+          const yesterday = new Date();
+          yesterday.setDate(yesterday.getDate() - 1);
+          const hello = records.result.find(item => item.turns[0]?.question === '你好');
+          store.put({...hello, project:'unfiled', updatedAt:yesterday.getTime()});
+          store.put({...hello, id:crypto.randomUUID(), project:'qianchuan', updatedAt:new Date(2024,6,15).getTime(),
+            turns:[{...hello.turns[0], id:crypto.randomUUID(), question:'较早的对话'}]});
+        };
+        transaction.oncomplete = resolve;
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
   await page.reload();
   await page.getByRole('button',{name:'本轮证据与轨迹'}).last().waitFor();
-  assert.equal(await page.locator('.turn').count(),2,'刷新后恢复同一项目中的当前对话');
-  assert.equal(await projects.getByRole('button',{name:'巨量本地推',exact:true}).getAttribute('aria-current'),'true');
-  await projects.getByRole('button',{name:'全部对话',exact:true}).click();
-  await history.getByRole('button',{name:'你好',exact:true}).click();
+  assert.equal(await page.locator('.turn').count(),2,'刷新后恢复当前对话');
+  assert.deepEqual(await history.getByRole('heading').allTextContents(),['今天','昨天','2024年7月15日']);
+  await history.getByRole('group',{name:'昨天',exact:true}).getByRole('button',{name:'你好',exact:true}).click();
   await page.locator('.turn .answer').getByText(/你好！我是知序/).waitFor();
+  await editor.fill('谢谢');
+  await editor.press('Enter');
+  await page.locator('.turn .answer').getByText(/不客气/).waitFor();
+  await history.getByRole('group',{name:'今天',exact:true}).getByRole('button',{name:'你好',exact:true}).waitFor();
   await page.getByRole('combobox',{name:'演示角色'}).selectOption('ocean_ad_ops');
   assert.equal(await page.locator('.turn').count(),0,'身份切换清空旧回答');
   assert.equal(await page.getByRole('navigation',{name:'对话记录'}).count(),0,'另一角色看不到第一角色的历史');
@@ -127,5 +158,5 @@ try {
   assert.equal(await page.locator('.cite').count(),0,'未授权拒答无受限引用');
   await checkAnswer(page.locator('.turn .answer > .markdown'));
   assert.deepEqual(errors,[],'无浏览器运行时异常');
-  console.log('PASS · 回车发送与输入法、SSE、对话持久化、项目澄清与归档、证据引用、轨迹、身份隔离与 ACL 拒答'+(process.argv.includes('--updates')?'、知识更新比较及回退、私有资料录入':''));
+  console.log('PASS · 回车发送与输入法、SSE、对话按日期分组与持久化、项目澄清、证据引用、轨迹、身份隔离与 ACL 拒答'+(process.argv.includes('--updates')?'、知识更新比较及回退、私有资料录入':''));
 } finally {await browser.close();}

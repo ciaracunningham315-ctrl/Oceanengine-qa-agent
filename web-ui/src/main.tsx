@@ -1,17 +1,17 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Reading} from './Reading';
 import {Inspector, describeTrace, type EvidenceSelection} from './Inspector';
 import {
   ArrowUp, ArrowUpRight, BookOpen, ChevronDown, ChevronRight, GitBranch,
-  FolderClosed, History, Layers3, Menu, MessageCircle, PanelRight, Plus, ScanText, ShieldCheck, UserRound, X
+  History, Layers3, Menu, MessageCircle, PanelRight, Plus, ScanText, ShieldCheck, UserRound, X
 } from 'lucide-react';
 import type {ChatResult, TraceEvent, UserRole} from '../../shared/types';
 import {ask, roles} from './client';
 import {Updates} from './Updates';
 import {
-  createConversation, inProject, loadConversations, projectGroups, readPreferences, saveConversation, writePreferences,
-  type Conversation, type ProjectFilter, type Screen, type Turn,
+  createConversation, groupConversations, loadConversations, readPreferences, saveConversation, startOfDay, writePreferences,
+  type Conversation, type Screen, type Turn,
 } from './workspace';
 import './style.css';
 import './workspace.css';
@@ -33,12 +33,12 @@ function Brand({large = false}: {large?: boolean}) {
   </span>;
 }
 
-function Navigation({screen, role, filter, selected, conversations, storageError, locked, busy, updating,
-  onNavigate, onNew, onRole, onFilter, onOpen, onClose}: {
-  screen: Screen; role: UserRole; filter: ProjectFilter; selected: string;
-  conversations: Conversation[]; storageError: boolean; locked: boolean; busy: boolean; updating: boolean;
+function Navigation({screen, role, selected, history, storageError, locked, busy, updating,
+  onNavigate, onNew, onRole, onOpen, onClose}: {
+  screen: Screen; role: UserRole; selected: string;
+  history: ReturnType<typeof groupConversations>; storageError: boolean; locked: boolean; busy: boolean; updating: boolean;
   onNavigate: (screen: Screen) => void; onNew: () => void; onRole: (role: UserRole) => void; onClose?: () => void;
-  onFilter: (project: ProjectFilter) => void; onOpen: (id: string) => void;
+  onOpen: (id: string) => void;
 }) {
   return <div className="navigation">
     <div className="navigation-head">
@@ -54,30 +54,21 @@ function Navigation({screen, role, filter, selected, conversations, storageError
         <History size={18}/>知识更新
       </button>
     </nav>
-    <div className="workspace-sidebar">
-      <section>
-        <h2 title="用于整理对话。问答仍按问题内容判断所属业务线。">项目归档</h2>
-        <nav className="project-list" aria-label="项目归档">
-          {projectGroups.map(([id, name]) =>
-            <button className="session-link" key={id} aria-current={filter === id || undefined} disabled={locked}
-              onClick={() => onFilter(id)}>
-              {id === 'all' ? <Layers3 size={15}/> : <FolderClosed size={15}/>}<span>{name}</span>
-            </button>)}
-        </nav>
-      </section>
-      <section>
-        <h2>对话记录</h2>
-        {conversations.length ? <nav className="history-list" aria-label="对话记录">
-          {conversations.map(conversation =>
+    <section className="workspace-sidebar">
+      <h2>对话记录</h2>
+      {history.length ? <nav className="history-list" aria-label="对话记录">
+        {history.map(group => <div className="history-day" role="group" aria-label={group.label} key={group.day}>
+          <h3>{group.label}</h3>
+          {group.conversations.map(conversation =>
             <button className="session-link" key={conversation.id} title={conversation.turns[0]?.question}
               aria-current={screen === 'chat' && selected === conversation.id || undefined} disabled={locked}
               onClick={() => onOpen(conversation.id)}>
               <MessageCircle size={15}/><span>{conversation.turns[0]?.question}</span>
             </button>)}
-        </nav> : <p className="history-empty">暂无对话</p>}
-      </section>
+        </div>)}
+      </nav> : <p className="history-empty">暂无对话</p>}
       {storageError && <p className="workspace-warning" role="status">浏览器暂时无法保存对话。</p>}
-    </div>
+    </section>
     <div className="account">
       <div className="role-icon"><UserRound size={17}/></div>
       <div className="role-control">
@@ -160,9 +151,9 @@ function Composer({busy, question, onChange, onSend, editor}: {
 function App() {
   const [preferences, setPreferences] = useState(readPreferences);
   const {role, screen} = preferences;
-  const filter = preferences.filters[role] ?? 'all';
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [emptyConversation, setEmptyConversation] = useState(() => createConversation(role, filter, preferences.active[role]));
+  const [emptyConversation, setEmptyConversation] = useState(() => createConversation(role, preferences.active[role]));
+  const [calendarDay, setCalendarDay] = useState(() => startOfDay(new Date()));
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState(false);
   const [question, setQuestion] = useState('');
@@ -177,7 +168,8 @@ function App() {
   const returnFocus = useRef<HTMLElement>(null);
   const active = useRef(false);
   const locked = loading || busy || updateBusy;
-  const visibleConversations = conversations.filter(item => item.role === role && inProject(item, filter));
+  const visibleConversations = useMemo(() => conversations.filter(item => item.role === role), [conversations, role]);
+  const history = useMemo(() => groupConversations(visibleConversations, new Date(calendarDay)), [visibleConversations, calendarDay]);
   const conversation = visibleConversations.find(item => item.id === preferences.active[role]) ?? emptyConversation;
   const turns = liveTurn
     ? conversation.turns.map(turn => turn.id === liveTurn.id ? liveTurn : turn)
@@ -199,6 +191,23 @@ function App() {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
   }, [conversation.id, loading, screen]);
 
+  useEffect(() => {
+    let timer: number;
+    function refreshDay() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setCalendarDay(startOfDay(now));
+      const nextDay = new Date(now).setHours(24, 0, 0, 0);
+      timer = window.setTimeout(refreshDay, nextDay - now.getTime());
+    }
+    refreshDay();
+    window.addEventListener('focus', refreshDay);
+    return () => {
+      window.removeEventListener('focus', refreshDay);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   function updatePreferences(next: typeof preferences) {
     setPreferences(next);
     try {
@@ -208,9 +217,9 @@ function App() {
     }
   }
 
-  function recordConversation(next: Conversation, move = false) {
+  function recordConversation(next: Conversation) {
     setConversations(items => [next, ...items.filter(item => item.id !== next.id)]);
-    void saveConversation(next, move).catch(() => setStorageError(true));
+    void saveConversation(next).catch(() => setStorageError(true));
   }
 
   useEffect(() => {
@@ -233,16 +242,15 @@ function App() {
     setSelection({turn, doc});
   }
 
-  function openConversation(nextRole: UserRole, nextFilter: ProjectFilter, existing: Conversation | undefined, nextScreen: Screen) {
+  function openConversation(nextRole: UserRole, existing: Conversation | undefined, nextScreen: Screen) {
     if (locked || active.current) return;
-    const next = existing ?? createConversation(nextRole, nextFilter);
+    const next = existing ?? createConversation(nextRole);
     closeMenu();
     setSelection(null);
     setQuestion('');
     if (!existing) setEmptyConversation(next);
     updatePreferences({
       role: nextRole, screen: nextScreen,
-      filters: {...preferences.filters, [nextRole]: nextFilter},
       active: {...preferences.active, [nextRole]: next.id},
     });
   }
@@ -293,37 +301,19 @@ function App() {
   }
 
   const navigation = {
-    screen, role, filter, selected: conversation.id, conversations: visibleConversations, storageError,
+    screen, role, selected: conversation.id, history, storageError,
     locked, busy, updating: updateBusy, onNavigate: navigate,
     onNew: () => {
-      openConversation(role, filter, undefined, 'chat');
+      openConversation(role, undefined, 'chat');
       requestAnimationFrame(() => editor.current?.focus());
     },
     onRole: (next: UserRole) => {
-      const nextFilter = preferences.filters[next] ?? 'all';
-      const choices = conversations.filter(item => item.role === next && inProject(item, nextFilter));
-      openConversation(next, nextFilter, choices.find(item => item.id === preferences.active[next]) ?? choices[0], screen);
+      const choices = conversations.filter(item => item.role === next);
+      openConversation(next, choices.find(item => item.id === preferences.active[next]) ?? choices[0], screen);
     },
-    onFilter: (next: ProjectFilter) => {
-      if (next === filter) {
-        navigate('chat');
-        return;
-      }
-      const existing = inProject(conversation, next) && conversation.turns.length ? conversation
-        : conversations.find(item => item.role === role && inProject(item, next));
-      openConversation(role, next, existing, 'chat');
-    },
-    onOpen: (id: string) => openConversation(role, filter, visibleConversations.find(item => item.id === id), 'chat'),
+    onOpen: (id: string) => openConversation(role, visibleConversations.find(item => item.id === id), 'chat'),
   };
   const composer = <Composer busy={locked} question={question} onChange={setQuestion} onSend={send} editor={editor}/>;
-
-  function moveConversation(project: string) {
-    if (locked || active.current || project === conversation.project) return;
-    recordConversation({...conversation, project}, true);
-    if (filter !== 'all' && filter !== project) {
-      updatePreferences({...preferences, filters: {...preferences.filters, [role]: project}});
-    }
-  }
 
   return <div className="app-shell">
     <aside className="sidebar" aria-label="侧栏"><Navigation {...navigation}/></aside>
@@ -335,10 +325,6 @@ function App() {
           <span className="breadcrumb-root">工作台</span><ChevronRight className="breadcrumb-divider" size={15} aria-hidden="true"/>
           <strong>{screen === 'chat' ? '知识问答' : '知识更新'}</strong>
         </div>
-        {screen === 'chat' && turns.length > 0 && <select className="thread-project-select" aria-label="对话所属项目"
-          title="将当前对话归档到项目" disabled={locked} value={conversation.project} onChange={e => moveConversation(e.target.value)}>
-          {projectGroups.slice(1).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>}
         {screen === 'chat' && turns.length > 0 && <button className="top-evidence outline" aria-expanded={Boolean(selection)} aria-controls="evidence-drawer" onClick={() => {
           if (selection) closeEvidence();
           else inspect(turns.length - 1);
