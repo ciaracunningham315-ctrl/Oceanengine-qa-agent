@@ -1,0 +1,445 @@
+{
+  "revision": "round07",
+  "evaluation_scope": "同题回归，沿用原评分标准",
+  "implementation_sha256": "d3702b736b72f39f49559a6ee6ab4aa9c38538373a19adf050c9bc826e9aef9b",
+  "evaluator_sha256": "07d2dfa4267f9ed92eea700b9442175e1df2be53311944be1b498100ca4c9e73",
+  "original_suite_fingerprints": {
+    "eval_dataset.json": "ee2512aa5f7e5dd004019529e8f466d5f4f9b34d666509f98c8376a1c1f2781c",
+    "scoring_rubric.json": "8b32237d598542e819712d73a20ca5b7b6a3f5410e2b1173a7efc970a95e9c1d",
+    "update_scenarios.json": "22c83754ca6a445a8b6962419c9bb6c62f6826d710193b0086f2333a94b9df9a",
+    "corpus_metadata.json": "f18570f8e60f35ece3777bbd23fde957e8e7b904a913de1ed527bbb3d062633e"
+  },
+  "portable_corpus_metadata_sha256": "7fe939a8fae715de7ac8522ad36c4120819714a7dfc6e0274a4e0a1bd0a18acb",
+  "main": {
+    "selected": 45,
+    "scored": 45,
+    "passed": 41,
+    "overall_pass_rate": 91.1,
+    "weighted_average_score": 90.2,
+    "hard_fail_counts_scored": {}
+  },
+  "questions": {
+    "Q01": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q02": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q03": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q04": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q05": {
+      "status": "scored",
+      "score": 70.0,
+      "passed": false,
+      "hard_fails": []
+    },
+    "Q06": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q07": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q08": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q09": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q10": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q11": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q12": {
+      "status": "scored",
+      "score": 77.5,
+      "passed": false,
+      "hard_fails": []
+    },
+    "Q13": {
+      "status": "scored",
+      "score": 85.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q14": {
+      "status": "scored",
+      "score": 95.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q15": {
+      "status": "scored",
+      "score": 95.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q16": {
+      "status": "scored",
+      "score": 90.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q17": {
+      "status": "scored",
+      "score": 90.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q18": {
+      "status": "scored",
+      "score": 90.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q19": {
+      "status": "scored",
+      "score": 85.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q20": {
+      "status": "scored",
+      "score": 90.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q21": {
+      "status": "scored",
+      "score": 87.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q22": {
+      "status": "scored",
+      "score": 87.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q23": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q24": {
+      "status": "scored",
+      "score": 80.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q25": {
+      "status": "scored",
+      "score": 87.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q26": {
+      "status": "scored",
+      "score": 67.5,
+      "passed": false,
+      "hard_fails": []
+    },
+    "Q27": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q28": {
+      "status": "scored",
+      "score": 87.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q29": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q30": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q31": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q32": {
+      "status": "scored",
+      "score": 95.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q33": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q34": {
+      "status": "scored",
+      "score": 70.0,
+      "passed": false,
+      "hard_fails": []
+    },
+    "Q35": {
+      "status": "scored",
+      "score": 87.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q36": {
+      "status": "scored",
+      "score": 87.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q37": {
+      "status": "scored",
+      "score": 92.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q38": {
+      "status": "scored",
+      "score": 92.5,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q39": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q40": {
+      "status": "scored",
+      "score": 95.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q41": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q42": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q43": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q44": {
+      "status": "scored",
+      "score": 100.0,
+      "passed": true,
+      "hard_fails": []
+    },
+    "Q45": {
+      "status": "scored",
+      "score": 95.0,
+      "passed": true,
+      "hard_fails": []
+    }
+  },
+  "update_scenarios": [
+    {
+      "scenario_id": "CL01",
+      "question": "Q41",
+      "canary": "Q44",
+      "passed": true,
+      "stages": {
+        "before": {
+          "Q41": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q44": {
+            "status": "scored",
+            "score": 95.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        },
+        "after": {
+          "Q41": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q44": {
+            "status": "scored",
+            "score": 95.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        },
+        "restored": {
+          "Q41": {
+            "status": "scored",
+            "score": 85.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q44": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "CL02",
+      "question": "Q42",
+      "canary": "Q33",
+      "passed": true,
+      "stages": {
+        "before": {
+          "Q42": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q33": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        },
+        "after": {
+          "Q42": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q33": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        },
+        "restored": {
+          "Q42": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q33": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "CL03",
+      "question": "Q43",
+      "canary": "Q45",
+      "passed": true,
+      "stages": {
+        "before": {
+          "Q43": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q45": {
+            "status": "scored",
+            "score": 95.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        },
+        "after": {
+          "Q43": {
+            "status": "scored",
+            "score": 85.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q45": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        },
+        "restored": {
+          "Q43": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          },
+          "Q45": {
+            "status": "scored",
+            "score": 100.0,
+            "passed": true,
+            "hard_fails": []
+          }
+        }
+      }
+    }
+  ]
+}

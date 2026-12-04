@@ -1,0 +1,163 @@
+{
+  "schema_version": "1.0",
+  "updated_at": "2026-12-02",
+  "description": "多项目并行知识问答 Agent Harness 项目注册表（用于两阶段路由、别名/黑话映射、权限隔离及冲突升级联系）",
+  "projects": [
+    {
+      "project_id": "global",
+      "name": "全局通用合规与风控规范",
+      "scope": "L0_global",
+      "aliases": [
+        "全局通用",
+        "通用规则",
+        "巨量广告规则中心",
+        "大盘合规",
+        "通用风控",
+        "平台通用规范"
+      ],
+      "slang_terms": [
+        "大盘规则",
+        "通用积分",
+        "平台红线",
+        "风控底线",
+        "跨端通用"
+      ],
+      "owner": "赵敏（风控合规负责人）",
+      "owner_contact": "zhaomin@team.internal",
+      "core_topics": [
+        "平台服务管理规范",
+        "平台服务积分管理规则",
+        "骗赔与超投作弊治理",
+        "投放内容申诉有效期规范",
+        "开户资质与履约行为规范"
+      ],
+      "default_acl": ["public", "general_ops"]
+    },
+    {
+      "project_id": "ocean_ad",
+      "name": "巨量广告（巨量营销）",
+      "scope": "L2_project",
+      "aliases": [
+        "巨量广告",
+        "巨量营销",
+        "AD",
+        "巨量AD",
+        "大盘广告",
+        "信息流广告",
+        "巨量引擎竞价广告"
+      ],
+      "slang_terms": [
+        "AD投放",
+        "AD赔付",
+        "UBMax",
+        "线索优必投",
+        "飞鱼线索",
+        "oCPM赔付",
+        "大盘线索"
+      ],
+      "owner": "陈明（巨量广告策略PM）",
+      "owner_contact": "chenming@team.internal",
+      "core_topics": [
+        "oCPM/oCPC成本保障规则",
+        "巨量营销优惠券权益使用规则",
+        "竞价投放生意模式认定",
+        "飞鱼号码保护与线索合规",
+        "标签申诉与保证金管理"
+      ],
+      "default_acl": ["public", "general_ops"]
+    },
+    {
+      "project_id": "qianchuan",
+      "name": "巨量千川（电商投放）",
+      "scope": "L2_project",
+      "aliases": [
+        "巨量千川",
+        "千川",
+        "QC",
+        "小店随心推",
+        "电商投流",
+        "千川规则中心"
+      ],
+      "slang_terms": [
+        "全域推直播",
+        "全域推商品",
+        "乘方",
+        "标准投放ROI",
+        "素材追投",
+        "带货口碑分",
+        "1分钟退款剔除"
+      ],
+      "owner": "林婉（千川产品规则Owner）",
+      "owner_contact": "linwan@team.internal",
+      "core_topics": [
+        "巨量千川全域投放成本保障规则",
+        "乘方成本保障规则",
+        "标准投放与ROI出价成本保障（含新旧版本）",
+        "成本保障违规处置细则（9倍/3倍ROI修改红线）",
+        "巨量千川优惠权益使用规则",
+        "个人店准入与行业定向准入"
+      ],
+      "default_acl": ["public", "general_ops"]
+    },
+    {
+      "project_id": "local_ads",
+      "name": "巨量本地推（本地生活投放）",
+      "scope": "L2_project",
+      "aliases": [
+        "巨量本地推",
+        "本地推",
+        "BDT",
+        "团购投流",
+        "抖音来客投流",
+        "门店投放"
+      ],
+      "slang_terms": [
+        "本地全域",
+        "门店全域",
+        "直播全域",
+        "精细调控",
+        "来客消返红包",
+        "本地线索赔付"
+      ],
+      "owner": "周涛（本地推运营负责人）",
+      "owner_contact": "zhoutao@team.internal",
+      "core_topics": [
+        "巨量本地推全域投放成本保障规则",
+        "线索投放与手动出价成本保障规则",
+        "巨量本地推优惠权益使用规则",
+        "本地推平台服务管理规范与积分规则",
+        "本地推多期规则速递与撞审治理"
+      ],
+      "default_acl": ["public", "general_ops"]
+    }
+  ],
+  "roles": {
+    "general_ops": {
+      "label": "通用运营（无内部机密权限）",
+      "user_acl": ["public", "general_ops"]
+    },
+    "ocean_ad_ops": {
+      "label": "巨量广告内部运营",
+      "user_acl": ["public", "general_ops", "ocean_ad_internal"]
+    },
+    "qianchuan_ops": {
+      "label": "巨量千川内部运营",
+      "user_acl": ["public", "general_ops", "qianchuan_internal"]
+    },
+    "local_ads_ops": {
+      "label": "巨量本地推内部运营",
+      "user_acl": ["public", "general_ops", "local_ads_internal"]
+    },
+    "finance_admin": {
+      "label": "财务与商务高级管理员",
+      "user_acl": [
+        "public",
+        "general_ops",
+        "finance_admin",
+        "ocean_ad_internal",
+        "qianchuan_internal",
+        "local_ads_internal"
+      ]
+    }
+  }
+}

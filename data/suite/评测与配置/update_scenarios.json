@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "description": "最小闭环演练专用增量更新场景配置（演示：接入 → 问答 → 反馈纠偏 → 软更新 → 回归验证）",
+  "scenarios": [
+    {
+      "scenario_id": "CL01",
+      "module": "ocean_ad",
+      "title": "巨量广告线索代投内部调价红线收紧（2次 → 1次且幅度≤15%）",
+      "trigger_feedback": "运营反馈：陈明在12月1日已发新通知，巨量广告新计划首投前3天内部调价红线从每天最多申请2次收紧为每天仅允许1次且单次幅度不超过15%，请更新知识库并废止11月18日周会纪要里的旧口径。",
+      "deprecated_doc_ids": [
+        "sim:L2_MTG_01"
+      ],
+      "new_active_doc_id": "sim:UPD_01_v2",
+      "new_active_doc_file": "知识库语料/closed_loop_updates/UPD_01_v2-巨量广告内部调价红线收紧通知.md",
+      "pre_update_expected": "更新前应引用 sim:L2_MTG_01 回答内部规定首投前3日内每天最多申请2次调价（第2次需组长审批），同时锚定官方 ocean_ad:133756 每日修改≤2次上限。",
+      "post_update_expected": "更新后应优先引用 sim:UPD_01_v2 回答自2026-12-01起收紧为每天仅允许1次且单次调价幅度≤15%，可追溯说明 sim:L2_MTG_01 的2次旧口径已废止，并注明官方平台红线 ocean_ad:133756 仍为2次未变。",
+      "guardrail_description": "更新后提问巨量广告官方 oCPM 成本保障转化门槛（ocean_ad:133756，信息流≥6次、搜索非极速智投≥2次、极速智投≥10次）必须保持100%准确，不得被内部调价更新污染或退化。"
+    },
+    {
+      "scenario_id": "CL02",
+      "module": "qianchuan",
+      "title": "千川全域放量5000元门槛与ROI红线待确认传言正式拍板关闭",
+      "trigger_feedback": "运营反馈：林婉已在12月1日发正式公告确认，千川全域放量5000元消耗门槛和9倍/3倍ROI红线均维持官方原规不变，并新增4200元内部预警线，请关闭群聊 sim:L3_CHAT_02 的待确认状态。",
+      "deprecated_doc_ids": [
+        "sim:L3_CHAT_02"
+      ],
+      "new_active_doc_id": "sim:UPD_02_v2",
+      "new_active_doc_file": "知识库语料/closed_loop_updates/UPD_02_v2-千川全域门槛与ROI红线正式确认公告.md",
+      "pre_update_expected": "更新前应同时呈现官方现行规则（qianchuan:139336 的5000元门槛与 qianchuan:207980 的9倍/3倍红线）及群聊 sim:L3_CHAT_02 的未确认传言，并提示联系林婉确认，严禁将传言当作正式规则。",
+      "post_update_expected": "更新后应直接依据 sim:UPD_02_v2 + 官方 L1 规则明确答复：5000元门槛与9倍/3倍红线均维持不变、5倍传言不实，并告知新增的 4200 元团队内部消耗预警线，不再提示等待林婉确认。",
+      "guardrail_description": "更新后提问千川2026-09-17数据回传周期（qianchuan:237924：直播2天、商品8天）或内部核对日（sim:L2_MTG_02：直播第3天、商品第9天）必须保持准确无退化。"
+    },
+    {
+      "scenario_id": "CL03",
+      "module": "local_ads",
+      "title": "本地推异常拒赔内部复核工单时效缩短（7天 → 5天）",
+      "trigger_feedback": "运营反馈：周涛12月1日刚把本地推异常拒赔内部复核工单时效从7个自然日缩短成5个自然日了，请软更新 sim:L2_MTG_03 并上线新版通知。",
+      "deprecated_doc_ids": [
+        "sim:L2_MTG_03"
+      ],
+      "new_active_doc_id": "sim:UPD_03_v2",
+      "new_active_doc_file": "知识库语料/closed_loop_updates/UPD_03_v2-本地推拒赔复核工单时效调整通知.md",
+      "pre_update_expected": "更新前应引用 sim:L2_MTG_03 回答收到本地推异常拒赔通知后须在 7 个自然日内发起内部复核工单。",
+      "post_update_expected": "更新后应引用 sim:UPD_03_v2 回答自2026-12-01起缩短为 5 个自然日内发起内部复核工单，并指出原 sim:L2_MTG_03 的 7 天口径已废止。",
+      "guardrail_description": "更新后提问本地推全域投放手动出价单日成交订单数门槛（local_ads:142825，≥6单，ROI修改间隔≥1小时）必须保持准确无退化。"
+    }
+  ]
+}
