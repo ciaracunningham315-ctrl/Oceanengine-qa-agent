@@ -349,7 +349,7 @@ svg { flex: none; }
 .count { padding: 1px 6px; border-radius: 5px; color: var(--muted); background: #edeee9; font-size: .73rem; }
 .cite { border-top: 1px solid var(--line); }
 .cite:last-child { border-bottom: 1px solid var(--line); }
-.cite summary, .ingest summary {
+.cite > summary, .ingest summary {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -359,11 +359,11 @@ svg { flex: none; }
   list-style: none;
 }
 summary::-webkit-details-marker { display: none; }
-.cite summary { font-size: .85rem; line-height: 1.5; }
-.cite summary > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.cite summary:hover { color: var(--accent); }
-.cite summary svg, .ingest-chevron { transition: transform 160ms var(--ease); }
-.cite[open] summary svg { transform: rotate(90deg); }
+.cite > summary { font-size: .85rem; line-height: 1.5; }
+.cite > summary > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cite > summary:hover { color: var(--accent); }
+.cite > summary svg, .ingest-chevron { transition: transform 160ms var(--ease); }
+.cite[open] > summary svg { transform: rotate(90deg); }
 .citation-no {
   display: grid;
   min-width: 23px;
@@ -546,3 +546,9 @@ summary::-webkit-details-marker { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
+
+.source-title { border: 0; background: transparent; font: inherit; color: inherit; padding: 2px 3px; text-align: left; cursor: pointer; }
+.source-title:hover { text-decoration: underline; }
+.original-source { margin: 8px 0 0; }
+.original-source > summary { font-size: .76rem; color: var(--muted); cursor: pointer; }
+.original-source > p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }

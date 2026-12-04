@@ -1,13 +1,13 @@
 import {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import {Reading, CitationBody} from './Reading';
+import {businessText, citationName} from './businessText';
 import {
   ArrowUp, ArrowUpRight, BookOpen, ChevronDown, ChevronRight, FileText, GitBranch,
   History, Layers3, ListTree, Menu, MessageCircle, PanelRight, Plus, ScanText, ShieldCheck, UserRound, X
 } from 'lucide-react';
 import type {ChatResult, TraceEvent, UserRole} from '../../shared/types';
-import {ask, projects, roles} from './client';
+import {ask, roles} from './client';
 import {Updates} from './Updates';
 import './style.css';
 
@@ -28,7 +28,6 @@ const actionNames: Record<string, string> = {
 const stageNames: Record<string, string> = {
   route: '识别项目', ambiguity: '判断歧义', retrieval: '检索证据', evidence: '核验证据', post_check: '回答校验'
 };
-const evidenceStatuses: Record<string, string> = {active: '现行', deprecated: '已废止', pending_confirmation: '待确认'};
 const backendNames = {llm: '语言模型', extractive: '原文摘录', deterministic: '规则判断'};
 
 function Brand({large = false}: {large?: boolean}) {
@@ -78,15 +77,11 @@ function Answer({turn, active, onInspect, onClarify}: {
   turn: Turn; active: boolean; onInspect: (doc?: string) => void; onClarify?: (project: string) => void;
 }) {
   const result = turn.result;
-  const title = result && (actionNames[result.action] ?? result.action);
+  const title = result && (actionNames[result.action] ?? '已完成回答');
   const questionId = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (active) questionId.current?.scrollIntoView({block: 'start'});
   }, [active]);
-  const linkedAnswer = result?.answer.replace(/\[([a-z_]+:[a-zA-Z0-9_:./-]+)\](?!\()/g, (label, id: string) => {
-    const index = result.citations.findIndex(c => c.doc_id === id);
-    return index >= 0 ? `[${index + 1}](#doc-${encodeURIComponent(id)})` : label;
-  });
   const stage = turn.trace.at(-1)?.stage;
   return <article className="turn" ref={questionId}>
     <div className="user-line"><div className="user-question">{turn.question}</div></div>
@@ -97,12 +92,7 @@ function Answer({turn, active, onInspect, onClarify}: {
           <strong>知序</strong><span className={result.action === 'acl_deny_no_leak' || result.action === 'surface_conflict_and_escalate' ? 'answer-state attention' : 'answer-state'}>{title}</span>
         </div>
         <div className="markdown">
-          <Markdown remarkPlugins={[remarkGfm]} components={{
-            a: ({href, children}) => href?.startsWith('#doc-')
-              ? <button className="inline-citation" aria-label={`查看引用 ${children}`} onClick={() => onInspect(decodeURIComponent(href.slice(5)))}>{children}</button>
-              : <span>{children}</span>,
-            img: ({alt}) => <span>{alt}</span>
-          }}>{linkedAnswer}</Markdown>
+          <Reading text={result.answer} citations={result.citations} onInspect={onInspect}/>
         </div>
         {result.clarification_options?.length && onClarify ? <div className="choices">
           {result.clarification_options.map(project => <button className="outline" key={project.project_id} onClick={() => onClarify(project.label)}>
@@ -115,7 +105,7 @@ function Answer({turn, active, onInspect, onClarify}: {
           <ChevronRight size={14}/>
         </button>
       </div> : turn.error ? <p className="error answer-error" role="alert">{turn.error}</p> :
-        <div className="pending" role="status"><span className="progress-dot"/>{stage ? (stageNames[stage] ?? stage) + '…' : '正在核验回答…'}</div>}
+        <div className="pending" role="status"><span className="progress-dot"/>{stage ? (stageNames[stage] ?? '正在处理') + '…' : '正在核验回答…'}</div>}
     </div>
   </article>;
 }
@@ -173,34 +163,21 @@ function Inspector({turn, selection, onClose}: {turn?: Turn; selection: Evidence
       </div>
       <div className="inspector" key={selection?.turn}>
         <section ref={evidenceList}>
-          <h3><FileText size={16}/>引用原文 <span className="count">{citations.length}</span></h3>
+          <h3><FileText size={16}/>引用资料 <span className="count">{citations.length}</span></h3>
           {!citations.length ? <p className="muted">{turn?.result ? '本轮没有可展示的原文引用。' : '引用将在回答完成后显示。'}</p>
             : citations.map((citation, i) => <details key={citation.doc_id + ':' + i} className="cite" data-doc={citation.doc_id}>
-              <summary><span className="citation-no">{i + 1}</span><span>{citation.title || citation.doc_id}</span><ChevronRight size={15}/></summary>
-              <div className="citation-body">
-                <small>{projects[citation.project_id] ?? citation.project_id} · {citation.doc_id}</small>
-                <small>{[evidenceStatuses[citation.status] || citation.status, citation.effective_date, citation.authority_level, citation.owner].filter(Boolean).join(' · ')}</small>
-                {(citation.excerpts?.length ? citation.excerpts : [{quote: citation.quote || citation.text, section_path: citation.section_path}]).map((excerpt, j) =>
-                  <blockquote className="excerpt" key={j}>
-                    {excerpt.section_path && <small>{Array.isArray(excerpt.section_path) ? excerpt.section_path.join(' / ') : excerpt.section_path}</small>}
-                    <div className="markdown">
-                      <Markdown remarkPlugins={[remarkGfm]} components={{
-                        a: ({children}) => <span>{children}</span>,
-                        img: ({alt}) => <span>{alt}</span>
-                      }}>{excerpt.quote || '此条引用没有附带原文片段。'}</Markdown>
-                    </div>
-                  </blockquote>)}
-              </div>
+              <summary><span className="citation-no">{i + 1}</span><span>{citationName(citation, i)}</span><ChevronRight size={15}/></summary>
+              <CitationBody item={citation} citations={citations}/>
             </details>)}
         </section>
         <section>
           <h3><ListTree size={16}/>运行轨迹</h3>
           {!trace.length ? <p className="muted">等待问答请求。</p> : <ol className="timeline">
             {trace.map((event, i) => <li key={i}>
-              <div><strong>{stageNames[event.stage] ?? event.stage}</strong>
+              <div><strong>{stageNames[event.stage] ?? '处理进度'}</strong>
                 {event.duration_ms !== undefined && <small>{event.duration_ms} ms</small>}
               </div>
-              <p>{event.message}</p>
+              <p>{businessText(event.message)}</p>
             </li>)}
           </ol>}
           {turn?.result?.backend && <p className="engine">生成方式 · {[backendNames[turn.result.backend], turn.result.model].filter(Boolean).join(' / ')}</p>}

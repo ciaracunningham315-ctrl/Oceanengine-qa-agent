@@ -1,12 +1,12 @@
 import {useEffect, useState} from 'react';
 import {ArrowDown, ArrowRight, ChevronDown, FileText, GitCompareArrows, RotateCcw} from 'lucide-react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import type {ActiveUpdate, ChatResult, UserRole} from '../../shared/types';
+import {Reading, CitationBody} from './Reading';
+import {businessText, citationName} from './businessText';
+import type {ActiveUpdate, ChatResult, Evidence, UserRole} from '../../shared/types';
 import {api, roles, scenarios} from './client';
 import {Ingest} from './Ingest';
 
-type Sample = {answer: string; refs: string[]; version: string};
+type Sample = {session: string; answer: string; citations: Evidence[]; version: string};
 const errorText = (error: unknown) => error instanceof Error ? error.message : '请求失败，请重试。';
 
 export function Updates({role, index, onScenario, onBusy}: {
@@ -48,9 +48,10 @@ export function Updates({role, index, onScenario, onBusy}: {
       } else {
         const data = await api<ChatResult>('chat', {query: scenario.question, user_role: role, session_id: crypto.randomUUID()});
         setSamples(old => [...old.slice(-1), {
+          session: data.session_id,
           answer: data.answer,
-          refs: data.citations.map(citation => citation.doc_id),
-          version: active?.version_tag ?? '初始版本'
+          citations: data.citations,
+          version: active ? businessText(active.version_tag) : '初始版本'
         }]);
       }
     } catch (error) {
@@ -80,7 +81,7 @@ export function Updates({role, index, onScenario, onBusy}: {
         <dl className="scenario-metadata">
           <div><dt>项目角色</dt><dd>{roles[scenario.owner]}</dd></div>
           <div><dt>当前版本</dt><dd><span className={active && ready ? 'version active-version' : 'version'}>
-            {ready ? (active?.version_tag ?? '初始版本') : (error ? '读取失败' : '正在读取…')}
+            {ready ? (active ? businessText(active.version_tag) : '初始版本') : (error ? '读取失败' : '正在读取…')}
           </span></dd></div>
         </dl>
       </div>
@@ -101,22 +102,38 @@ export function Updates({role, index, onScenario, onBusy}: {
         <h2><GitCompareArrows size={19}/>回答对比</h2>
         {samples.length === 0 ? <div className="comparison-empty"><p>复问当前规则后，回答和引用会显示在这里。</p></div>
           : <div className={samples.length === 1 ? 'diff single-sample' : 'diff'}>
-            {samples.map((sample, i) => <section key={i}>
+            {samples.map((sample, i) => <section key={sample.session}>
               <div className="sample-heading">
                 <h3>{samples.length === 1 ? '本次回答' : i === 0 ? '上一次回答' : '本次回答'}</h3>
                 <span className={sample.version === '初始版本' ? 'version' : 'version active-version'}>{sample.version}</span>
               </div>
-              {sample.refs.length > 0 && <div className="sample-references"><span><FileText size={14}/>引用文档</span>
-                <ul>{sample.refs.map((ref, j) => <li key={ref + ':' + j}>{ref}</li>)}</ul>
-              </div>}
-              <div className="markdown sample-text"><Markdown remarkPlugins={[remarkGfm]} components={{
-                a: ({children}) => <span>{children}</span>,
-                img: ({alt}) => <span>{alt}</span>
-              }}>{sample.answer}</Markdown></div>
+              <SampleAnswer sample={sample}/>
+
             </section>)}
           </div>}
       </div>
       <Ingest role={role} disabled={Boolean(busy)} onBusy={value => {setIngesting(value); onBusy(value);}}/>
     </div>
   </div>;
+}
+
+function SampleAnswer({sample}: {sample: Sample}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const source = sample.citations.find(item => item.doc_id === selected);
+  return <>
+    {sample.citations.length > 0 && <div className="sample-references">
+      <span><FileText size={14}/>引用资料</span>
+      <ul>{sample.citations.map((item, i) => <li key={item.doc_id} data-doc={item.doc_id}>
+        <button className="source-title" aria-expanded={selected === item.doc_id}
+          onClick={() => setSelected(selected === item.doc_id ? null : item.doc_id)}>
+          {i + 1}. {citationName(item, i)}
+        </button>
+      </li>)}</ul>
+      {source && <CitationBody item={source} citations={sample.citations}/>}
+    </div>}
+    <div className="markdown sample-text"><Reading text={sample.answer} citations={sample.citations} onInspect={doc => {
+      setSelected(doc);
+      requestAnimationFrame(() => document.activeElement?.closest('section')?.querySelector('.citation-body')?.scrollIntoView({block: 'nearest'}));
+    }}/></div>
+  </>;
 }

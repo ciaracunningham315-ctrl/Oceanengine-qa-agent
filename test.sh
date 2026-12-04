@@ -7,6 +7,7 @@ export PYTHONDONTWRITEBYTECODE=1
 (cd eval && ../.venv/bin/python -m unittest discover -s tests -p 'test_*.py')
 npm run check --prefix harness-server
 npm test --prefix harness-server
+(cd web-ui && node --test tests/businessText.test.mjs)
 npm run build --prefix web-ui
 if [[ "${1:-}" == "--browser" ]]; then
   npm run test:browser --prefix web-ui

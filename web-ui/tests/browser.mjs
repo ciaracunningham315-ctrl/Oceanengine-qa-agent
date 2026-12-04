@@ -6,6 +6,11 @@ import { chromium } from 'playwright';
 
 const base = process.env.WEB_URL || 'http://127.0.0.1:5173';
 const output = process.env.SCREENSHOT_DIR;
+const internalCodes = /(?:sim|qianchuan|local_ads|ocean_ad|global):[a-z\d_]+|\b(?:as_of|effective_date|superseded_by|pending_confirmation|deprecated|active|public|general_ops|ocean_ad|qianchuan|local_ads|L[123]_[a-z_]+)\b/i;
+async function checkAnswer(locator) {
+  for (const answer of await locator.allInnerTexts()) assert.doesNotMatch(answer, internalCodes);
+}
+
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: {width:1440,height:900} });
@@ -20,13 +25,21 @@ try {
   }
   await page.getByRole('button',{name:/辨明项目/}).click();
   await page.getByText('待澄清项目',{exact:true}).waitFor();
+  await checkAnswer(page.locator('.turn .answer > .markdown'));
   await page.locator('.choices button').filter({hasText:'本地推'}).click();
   await page.locator('.turn').nth(1).locator('.answer').waitFor();
   assert.equal(await page.getByRole('dialog', {name:'证据与轨迹'}).count(), 0, '问答默认保留完整阅读区域');
   await page.locator('.turn').nth(1).getByRole('button',{name:'本轮证据与轨迹'}).click();
   assert.ok(await page.locator('.cite').count()>0,'澄清续问返回可核对的引用');
-  await page.locator('.cite summary').first().click();
+  await checkAnswer(page.locator('.turn .answer > .markdown'));
+  await page.locator('.cite > summary').first().click();
   assert.ok((await page.locator('.cite[open] .excerpt .markdown').first().innerText()).length>12,'可展开真实片段');
+  const source = page.locator('.cite[open]').first();
+  const expectedId = await source.getAttribute('data-doc');
+  assert.ok(!(await source.innerText()).includes(expectedId), '阅读区默认隐藏底层编号');
+  await source.locator('.original-source > summary').click();
+  assert.ok((await source.locator('.original-source').innerText()).includes(expectedId), '原始资料编号可追溯');
+  await source.locator('.original-source > summary').click();
   assert.ok(await page.locator('.timeline li').count()>1,'公开轨迹可见');
   if(output){
     await page.screenshot({path:join(output, '问答与引用.png')});
@@ -49,9 +62,13 @@ try {
       changed=true;
       await page.getByRole('button',{name:'复问当前规则'}).click();
       await page.locator('.diff section').nth(1).waitFor();
-      const samples=await page.locator('.diff section').allInnerTexts();
-      assert.ok(samples[0].includes('sim:L2_MTG_01'),'旧回答引用前版');
-      assert.ok(samples[1].includes('sim:UPD_01_v2'),'反馈生效后引用新版');
+      const samples = page.locator('.diff section');
+      await checkAnswer(samples);
+      assert.equal(await samples.nth(0).locator('[data-doc="sim:L2_MTG_01"]').count(), 1, '旧回答引用前版');
+      assert.equal(await samples.nth(1).locator('[data-doc="sim:UPD_01_v2"]').count(), 1, '反馈生效后引用新版');
+      await samples.nth(1).locator('.inline-citation').first().click();
+      assert.ok(await samples.nth(1).locator('.citation-body').isVisible(), '复问正文引用可定位原文');
+      await samples.nth(1).locator('.source-title[aria-expanded="true"]').click();
       if (output) {
         await page.mouse.move(0, 0);
         await page.screenshot({path:join(output, '闭环更新对比.png')});
@@ -75,6 +92,7 @@ try {
   await page.getByText('权限受限',{exact:true}).waitFor();
   await page.locator('.turn').last().getByRole('button',{name:'本轮证据与轨迹'}).click();
   assert.equal(await page.locator('.cite').count(),0,'未授权拒答无受限引用');
+  await checkAnswer(page.locator('.turn .answer > .markdown'));
   assert.deepEqual(errors,[],'无浏览器运行时异常');
   console.log('PASS · 项目澄清与续问、证据引用、轨迹、身份隔离与 ACL 拒答'+(process.argv.includes('--updates')?'、知识更新比较及回退、私有资料录入':''));
 } finally {await browser.close();}
