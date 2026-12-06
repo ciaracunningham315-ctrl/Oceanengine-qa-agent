@@ -213,6 +213,62 @@ def deepseek_distill(text):
         raise HTTPException(502, "External distillation failed") from exc
 
 
+SOURCE_TITLE_SUFFIX = {
+    "product_doc": "产品文档",
+    "project_plan": "项目方案",
+    "meeting_minutes": "会议纪要",
+    "group_chat": "群聊讨论",
+    "case_study": "历史案例",
+}
+STRUCTURED_SOURCE_TYPES = frozenset({"product_doc", "project_plan", "case_study"})
+
+
+def resolve_authority(source_type, confirmed, acl):
+    if source_type == "product_doc":
+        return "L1_official_doc"
+    if source_type == "project_plan":
+        if "public" not in acl and set(acl) == {"finance_admin"}:
+            return "L1_internal_restricted"
+        return "L1_official_doc"
+    if source_type == "meeting_minutes":
+        return "L2_meeting_minutes"
+    if source_type == "case_study":
+        return "L2_case_study"
+    if source_type == "group_chat":
+        return "L3_chat_discussion"
+    return "L2_meeting_minutes" if confirmed else "L3_chat_discussion"
+
+
+def update_document_status(store, db, doc_id, status, operator):
+    doc = store.get_doc(db, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    previous = {doc_id: safe_state(doc)}
+    now = utc_now()
+
+    def change():
+        effective_date = doc["effective_date"]
+        valid_until = doc["valid_until"]
+        if status == "active":
+            effective_date = effective_date or date.today().isoformat()
+            valid_until = None
+        elif status == "deprecated":
+            valid_until = valid_until or now
+        db.execute(
+            "UPDATE documents SET status = ?, effective_date = ?, valid_until = ?, updated_at = ? WHERE doc_id = ?",
+            (status, effective_date, valid_until, now, doc_id),
+        )
+        store.audit(
+            db, next_tag(db, "status-"), "update_status", None,
+            [doc_id] if status == "deprecated" else [],
+            doc_id if status == "active" else None,
+            previous, f"status:{doc['status']}->{status}", operator,
+        )
+        return {"doc_id": doc_id, "status": status, "updated_at": now}
+
+    return store.mutate(db, [doc_id], change)
+
+
 def ingest_unstructured(store, db, body):
     project_id = body.project_id
     if project_id is None:
@@ -229,18 +285,28 @@ def ingest_unstructured(store, db, body):
     if any(not store.get_doc(db, doc_id) for doc_id in body.related_l1_doc_ids):
         raise HTTPException(422, "Unknown related document ID")
     acl = body.acl if body.acl is not None else project["default_acl"]
-    groups = set().union(*store.roles.values())
+    groups = store.known_acl_groups()
     if not acl or not set(acl).issubset(groups):
         raise HTTPException(422, "ACL groups must be non-empty and registered")
-    external = os.getenv("RAG_DISTILLER_PROVIDER", "local") == "deepseek"
-    if external and body.allow_external_processing and "public" in acl:
-        summary, confirmed = deepseek_distill(body.raw_text)
-        method = "deepseek"
+    requested_source = getattr(body, "source_type", None)
+    if requested_source in STRUCTURED_SOURCE_TYPES:
+        content = body.raw_text.strip()
+        summary = content[:400] + ("…" if len(content) > 400 else "")
+        confirmed = True if body.is_confirmed is None else body.is_confirmed
+        method = "direct"
     else:
-        summary, confirmed = local_distill(body.raw_text)
-        method = "local"
-    if body.is_confirmed is not None:
-        confirmed = body.is_confirmed
+        external = os.getenv("RAG_DISTILLER_PROVIDER", "local") == "deepseek"
+        if external and body.allow_external_processing and "public" in acl:
+            summary, confirmed = deepseek_distill(body.raw_text)
+            method = "deepseek"
+        else:
+            summary, confirmed = local_distill(body.raw_text)
+            method = "local"
+        content = summary
+        if body.is_confirmed is not None:
+            confirmed = body.is_confirmed
+    source_type = requested_source or ("meeting_minutes" if confirmed else "group_chat")
+    authority_level = resolve_authority(requested_source, confirmed, acl)
     doc_id = body.doc_id or f"ingested:{uuid4().hex}"
     if doc_id.startswith(CUSTOM_DOCUMENT_PREFIX):
         raise HTTPException(422, "The custom update document namespace is reserved")
@@ -248,20 +314,24 @@ def ingest_unstructured(store, db, body):
         raise HTTPException(409, "Document ID already exists")
     tag = next_tag(db, "ingest-")
     metadata = {
-        "doc_id": doc_id, "title": body.title or f"{project['name']} · {'会议纪要' if confirmed else '群聊讨论'}",
+        "doc_id": doc_id,
+        "title": body.title or f"{project['name']} · {SOURCE_TITLE_SUFFIX[source_type]}",
         "project_id": project_id, "owner": body.owner or project["owner"], "acl": acl,
         "related_l1_doc_ids": body.related_l1_doc_ids, "is_core_labeled": bool(body.related_l1_doc_ids),
-        "authority_level": "L2_meeting_minutes" if confirmed else "L3_chat_discussion",
+        "authority_level": authority_level,
+        "source_type": source_type,
         "status": "active" if confirmed else "pending_confirmation",
         "effective_date": body.effective_date or (date.today() if confirmed else None),
     }
 
     def change():
-        store.insert_doc(db, metadata, summary)
+        store.insert_doc(db, metadata, content)
+        chunk_count = db.execute("SELECT count(*) FROM chunks WHERE doc_id = ?", (doc_id,)).fetchone()[0]
         audit = store.audit(db, tag, "ingest", None, [], doc_id, {}, None, body.operator)
         return {
             "doc_id": doc_id, "project_id": project_id, "status": metadata["status"], "owner": metadata["owner"],
-            "authority_level": metadata["authority_level"], "summary": summary, "is_confirmed": confirmed,
+            "authority_level": authority_level, "source_type": source_type, "summary": summary,
+            "is_confirmed": confirmed, "chunk_count": chunk_count,
             "related_l1_doc_ids": metadata["related_l1_doc_ids"], "distiller": method, "audit_log": audit,
         }
 

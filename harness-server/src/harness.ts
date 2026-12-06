@@ -72,6 +72,10 @@ function rewriteQuery(original: string, attempt: number) {
   return first || query;
 }
 
+function normalizeSearchKey(query: string) {
+  return query.normalize("NFKC").replace(/\s+/g, " ").replace(/[。！？?；;，,]+$/g, "").trim();
+}
+
 function createRuntime(route: Route, identity: Identity, sessionId: string, emit: TraceWriter) {
   const allowed = primaryProjects(route);
   const historical = route.intent === "version_trace";
@@ -80,6 +84,7 @@ function createRuntime(route: Route, identity: Identity, sessionId: string, emit
   const requestedTitle = route.intent === "single" ? quotedDocumentTitle(route.query) : undefined;
   const numberedTitle = requestedTitle && /[0-9]/.test(requestedTitle.normalize("NFKC")) ? requestedTitle : undefined;
   const retrieved = new Map<ProjectId, Evidence[]>();
+  const triedQueries = new Map<ProjectId, Set<string>>();
   const pendingIds = new Set<string>();
   let attempts = 0;
   let turns = 0;
@@ -116,7 +121,15 @@ function createRuntime(route: Route, identity: Identity, sessionId: string, emit
   }
   const hasPrimary = () => route.projects.some(project => retrieved.get(project)?.some(item => item.status === "active"));
   const needsAclCheck = () => !hasPrimary() || /内部|白名单|结算|返点|协议|机密|不公开|特批|商务条款|审核后/.test(route.query);
+  const searchQueryFor = (project: ProjectId, attempt: number) =>
+    numberedTitle && project === route.projects[0] && attempt === 2 ? numberedTitle : rewriteQuery(retrievalQuery, attempt);
+  const pendingSearchProjects = (nextAttempt = attempts + 1) => allowed.filter(project => {
+    if (retrieved.get(project)?.length) return false;
+    const tried = triedQueries.get(project);
+    return !tried || !tried.has(normalizeSearchKey(searchQueryFor(project, nextAttempt)));
+  });
   const searchesComplete = () => attempts >= MAX_SEARCH_ATTEMPTS || allowed.every(project => retrieved.get(project)?.length)
+    || !pendingSearchProjects().length
     || (!found().length && searchFailures >= allowed.length);
   const versionSeeds = () => {
     const available = scopeHistoricalEvidence(found(), route.query).filter(item => item.status === "active" || item.status === "deprecated");
@@ -159,9 +172,11 @@ function createRuntime(route: Route, identity: Identity, sessionId: string, emit
   }
 
   async function runSearch(projects: ProjectId[], signal?: AbortSignal) {
-    const query = rewriteQuery(retrievalQuery, attempts);
     const responses = await Promise.all(projects.map(async project => {
-      const focused = numberedTitle && project === route.projects[0] && attempts === 2 ? numberedTitle : query;
+      const focused = searchQueryFor(project, attempts);
+      const tried = triedQueries.get(project) ?? new Set<string>();
+      tried.add(normalizeSearchKey(focused));
+      triedQueries.set(project, tried);
       try {
         const result = await searchKnowledge(focused, project, identity, historical, signal, route.external_scope);
         return {
@@ -182,8 +197,8 @@ function createRuntime(route: Route, identity: Identity, sessionId: string, emit
   }
 
   const tools = [
-    tool(SEARCH, "在已锁定项目检索知识", (_id, _params, signal) => runSearch(allowed.filter(p => !retrieved.get(p)?.length), signal)),
-    tool(COMPARE, "按项目独立检索对比资料", (_id, _params, signal) => runSearch(allowed.filter(p => !retrieved.get(p)?.length), signal)),
+    tool(SEARCH, "在已锁定项目检索知识", (_id, _params, signal) => runSearch(pendingSearchProjects(attempts), signal)),
+    tool(COMPARE, "按项目独立检索对比资料", (_id, _params, signal) => runSearch(pendingSearchProjects(attempts), signal)),
     tool(VERSIONS, "补齐已召回的对应历史与现行版本", async (_id, _params, signal) => {
       const results = await Promise.all(versionSeeds().map(item =>
         versionPair(item.doc_id, item.project_id, identity, signal).catch(() => [])));
@@ -432,7 +447,12 @@ export async function runChat(
   if (route.intent === "out_of_scope") {
     context.setPending();
     context.setRecent();
-    emit("ambiguity", "scope_outside_collection", "blocked", "所问业务线不在当前知识库覆盖范围内。", { external_scope: route.external_scope });
+    const message = route.external_scope
+      ? "所问业务线不在当前知识库覆盖范围内。"
+      : "当前问题与团队业务知识库相关性过低，未匹配到具体业务线。";
+    emit("ambiguity", "scope_outside_collection", "blocked", message, route.external_scope
+      ? { external_scope: route.external_scope }
+      : { reason: "low_route_relevance", top_score: route.candidates[0]?.score ?? 0 });
     return {
       ...local, session_id: sessionId, action: "insufficient_evidence_guide", citations: [], trace,
       answer: insufficientEvidenceAnswer(route, []),

@@ -10,8 +10,8 @@ const metricExplanations: Record<string, string> = {
 export function generalConversationAnswer(input: string): string | undefined {
   const query = input.normalize("NFKC").trim().replace(/[?!！。？.～~]+$/u, "").trim()
     .replace(/^(?:你好|您好|嗨|hi|hello)[,，]\s*/iu, "");
-  if (/^(?:(?:你|您|大家)好(?:呀|啊|哇|哦|哈)?|哈[喽啰]|嗨|在吗|在不在|早上好|下午好|晚上好|hi|hey|hello)(?:[,，、 ]+(?:知序|助手))?$/iu.test(query)) {
-    return "你好！我是知序。你可以问我某条业务规则、比较两个项目的口径，或让我帮你梳理投放问题。比如「全域投放超成本了，先查哪些指标？」";
+  if (/^(?:(?:你|您|大家)好(?:呀|啊|哇|哦|哈)?|哈[喽啰]|嗨|在吗|在不在|早上好|下午好|晚上好|hi|hey|hello)(?:[,，、 ]+(?:好有效|知序|助手))?$/iu.test(query)) {
+    return "你好！我是好有效—广告知识Agent。你可以问我某条业务规则、比较两个项目的口径，或让我帮你梳理投放问题。比如「全域投放超成本了，先查哪些指标？」";
   }
   if (/^(?:谢谢(?:你|您|啦)?|感谢(?:你|您)?|多谢|thanks|thank you)$/iu.test(query)) {
     return "不客气！如果还想核对规则适用范围或出处，可以接着问。";
@@ -19,7 +19,7 @@ export function generalConversationAnswer(input: string): string | undefined {
   if (/^(?:好(?:的|呀)?|明白了|收到|了解了|行|ok)$/iu.test(query)) {
     return "好，有需要可以继续问我。";
   }
-  if (/^(?:你(?:是|叫)谁|你(?:可以|能|会)做什么|你(?:可以|能)帮我(?:做什么|什么|查什么)|怎么用(?:你|知序)?|使用帮助|help)$/iu.test(query)) {
+  if (/^(?:你(?:是|叫)谁|你(?:可以|能|会)做什么|你(?:可以|能)帮我(?:做什么|什么|查什么)|怎么用(?:你|好有效|知序)?|使用帮助|help)$/iu.test(query)) {
     return "你可以让我查巨量广告、千川、本地推或通用合规规则，对比项目差异和新旧版本，也可以问投放指标和排查方法。要查一条具体规定，发来业务线和你想确认的条件就可以。";
   }
   if (/^(?:(?:请|能不能|可以)?帮我)?(?:写|给|提供)(?:一份|一版|一个|个)?(?:广告|投放|运营)?周报(?:的)?(?:模板|结构|提纲)$/u.test(query)) {

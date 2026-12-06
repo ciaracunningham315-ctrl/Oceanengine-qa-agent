@@ -1,7 +1,10 @@
-export type ProjectId = "global" | "ocean_ad" | "qianchuan" | "local_ads";
-export type Category = "CAT_GLOBAL_COMPLIANCE" | "CAT_COMMERCIAL_ADS";
+export type ProjectId = string;
+export type Category = string;
 export type ExternalScope = "巨量星图" | "TikTok Shop" | "TikTok Ads";
 export type SharedTopic = "service_points" | "benefits" | "review_abuse" | "full_funnel" | "cost_protection";
+export type SourceType = "product_doc" | "project_plan" | "meeting_minutes" | "group_chat" | "case_study";
+export type DocStatus = "active" | "pending_confirmation" | "deprecated" | "pending_update";
+export type VisibilityLevel = "public" | "internal" | "restricted";
 export type Action =
   | "direct_answer"
   | "clarify_project"
@@ -13,6 +16,111 @@ export type Action =
 export interface Identity {
   role: string;
   acl: readonly string[];
+  is_admin?: boolean;
+  writable_projects?: readonly string[];
+  acl_overridden?: boolean;
+  name?: string;
+  title?: string;
+  department?: string;
+}
+
+export interface AclScopeInfo {
+  key: string;
+  label: string;
+  category_group?: string;
+  project_id?: string;
+  level: "public" | "project" | "admin";
+}
+
+export interface ProjectCatalogItem {
+  project_id: string;
+  category_group: string;
+  name: string;
+  aliases: string[];
+  core_topics: string[];
+  owner: string;
+  owner_contact?: string;
+  default_acl: string[];
+  is_builtin?: boolean;
+  counts: {
+    total: number;
+    active: number;
+    pending_confirmation: number;
+    deprecated: number;
+    pending_update: number;
+  };
+}
+
+export interface CategoryItem {
+  category_id: string;
+  name: string;
+  description: string;
+  is_builtin?: boolean;
+  projects: ProjectCatalogItem[];
+}
+
+export interface CatalogDocument {
+  doc_id: string;
+  title: string;
+  project_id: string;
+  category_group: string;
+  status: DocStatus;
+  authority_level: string;
+  source_type: SourceType;
+  owner: string;
+  effective_date?: string | null;
+  updated_at?: string | null;
+  valid_until?: string | null;
+  supersedes?: string | null;
+  superseded_by?: string | null;
+  acl: string[];
+  version?: string | null;
+  excerpt?: string;
+}
+
+export interface CatalogResponse {
+  categories: CategoryItem[];
+  documents: CatalogDocument[];
+  acl_scopes: AclScopeInfo[];
+  can_manage_catalog: boolean;
+  writable_projects: string[];
+}
+
+export interface DocumentDetail extends CatalogDocument {
+  text: string;
+  version_chain: CatalogDocument[];
+}
+
+export interface AccountRecord {
+  account_id: string;
+  name: string;
+  title: string;
+  department: string;
+  is_admin: boolean;
+  is_builtin: boolean;
+  acl: string[];
+  writable_projects: string[];
+  created_at: string;
+}
+
+export interface AccessRequestRecord {
+  request_id: string;
+  requester_id: string;
+  requester_name: string;
+  requester_department: string;
+  category_group?: string;
+  category_name?: string;
+  project_id?: string;
+  project_name?: string;
+  requested_acl: string[];
+  requested_labels: string[];
+  reason: string;
+  duration_days: number | null;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+  reviewed_at?: string | null;
+  reviewer_name?: string | null;
+  review_comment?: string | null;
 }
 
 export interface Candidate {

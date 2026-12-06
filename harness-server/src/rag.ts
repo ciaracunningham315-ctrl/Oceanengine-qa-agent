@@ -1,10 +1,13 @@
 import { externalScopePatterns, projectIds, settings } from "./config.js";
 import { isDocumentId } from "./document-id.js";
-import type { Candidate, Category, Evidence, ExternalScope, Identity, ProjectId, PublicTitleMatch, SearchResponse } from "./types.js";
+import type {
+  AclScopeInfo, Candidate, CatalogDocument, Category, CategoryItem, DocumentDetail,
+  Evidence, ExternalScope, Identity, ProjectCatalogItem, ProjectId, PublicTitleMatch, SearchResponse,
+} from "./types.js";
 
 export class RagError extends Error {
-  constructor(readonly status: number) {
-    super("知识服务暂不可用");
+  constructor(readonly status: number, readonly detail?: string) {
+    super(detail || "知识服务暂不可用");
   }
 }
 
@@ -27,12 +30,27 @@ async function request<T>(path: string, data?: unknown, signal?: AbortSignal, ti
   } catch {
     throw new RagError(502);
   }
-  if (!response.ok) throw new RagError(response.status);
+  if (!response.ok) {
+    const body = await response.json().catch(() => undefined) as { detail?: unknown } | undefined;
+    const detail = typeof body?.detail === "string" ? body.detail : undefined;
+    throw new RagError(response.status, detail);
+  }
   try {
     return await response.json() as T;
   } catch {
     throw new RagError(502);
   }
+}
+
+function ragIdentityBody(identity: Identity) {
+  return identity.acl_overridden
+    ? { user_acl: [...identity.acl] }
+    : { user_role: identity.role, user_acl: [...identity.acl] };
+}
+
+function appendRagIdentity(params: URLSearchParams, identity: Identity) {
+  if (!identity.acl_overridden) params.set("user_role", identity.role);
+  for (const acl of identity.acl) params.append("user_acl", acl);
 }
 
 export async function routeProfiles(categories: Category[], query: string, signal?: AbortSignal) {
@@ -50,7 +68,8 @@ export async function publicTitleMatches(
 ): Promise<PublicTitleMatch[]> {
   if (!terms.length || !projects.length || !identity.acl.includes("public")) return [];
   const result = await request<{ matches?: PublicTitleMatch[] }>("/kb/public-title-matches", {
-    terms, allowed_projects: projects, user_role: identity.role,
+    terms, allowed_projects: projects,
+    ...(identity.acl_overridden ? { user_acl: [...identity.acl] } : { user_role: identity.role }),
   }, signal, 5_000);
   const dateOnly = (value: unknown) => typeof value === "string" ? value.match(/^\d{4}-\d{2}-\d{2}(?=$|[T ])/u)?.[0] : undefined;
   return (result.matches ?? []).filter(match => terms.includes(match.term)).map(match => ({
@@ -72,7 +91,7 @@ export async function searchKnowledge(
   externalScope?: ExternalScope,
 ): Promise<SearchResponse> {
   const result = await request<SearchResponse>("/kb/search", {
-    query, allowed_projects: [project], user_role: identity.role, user_acl: identity.acl,
+    query, allowed_projects: [project], ...ragIdentityBody(identity),
     include_deprecated: historical, top_k: 9,
   }, signal);
   const clean = (items?: Evidence[]) => (items ?? []).filter(item => validEvidence(item, project, historical));
@@ -101,10 +120,8 @@ function validEvidence(item: Evidence, project: ProjectId, historical: boolean) 
 }
 
 export async function versionPair(id: string, project: ProjectId, identity: Identity, signal?: AbortSignal) {
-  const params = new URLSearchParams({
-    user_role: identity.role, include_version_chain: "true", allowed_projects: project,
-  });
-  for (const acl of identity.acl) params.append("user_acl", acl);
+  const params = new URLSearchParams({ include_version_chain: "true", allowed_projects: project });
+  appendRagIdentity(params, identity);
   try {
     const result = await request<Evidence & { version_chain?: Evidence[]; document?: Evidence }>(
       "/kb/doc/" + encodeURIComponent(id) + "?" + params, undefined, signal,
@@ -120,7 +137,7 @@ export async function versionPair(id: string, project: ProjectId, identity: Iden
 
 export async function checkAcl(query: string, projects: ProjectId[], identity: Identity, signal?: AbortSignal) {
   const result = await request<{ blocked_by_acl?: boolean; restricted_owner?: string | null }>("/kb/blind-acl-probe", {
-    query, allowed_projects: projects, user_role: identity.role, user_acl: identity.acl,
+    query, allowed_projects: projects, ...ragIdentityBody(identity),
   }, signal);
   return {
     blocked: result.blocked_by_acl === true,
@@ -151,4 +168,43 @@ export function feedbackStatus() {
 
 export function ingestKnowledge(payload: Record<string, unknown>) {
   return request<Record<string, unknown>>("/kb/ingest-unstructured", payload);
+}
+
+export function fetchRagCatalog(identity: Identity) {
+  const params = new URLSearchParams();
+  appendRagIdentity(params, identity);
+  return request<{
+    categories: CategoryItem[];
+    documents: CatalogDocument[];
+    acl_scopes: AclScopeInfo[];
+  }>("/kb/catalog?" + params);
+}
+
+export function fetchRagDocument(docId: string, identity: Identity) {
+  const params = new URLSearchParams({ include_version_chain: "true" });
+  appendRagIdentity(params, identity);
+  return request<DocumentDetail>("/kb/doc/" + encodeURIComponent(docId) + "?" + params);
+}
+
+export function updateRagDocumentStatus(docId: string, status: string, operator: string) {
+  return request<{ doc_id: string; status: string; updated_at: string }>(
+    "/kb/doc/" + encodeURIComponent(docId) + "/status",
+    { status, operator },
+  );
+}
+
+export function createRagCategory(payload: { name: string; description: string }) {
+  return request<CategoryItem>("/kb/categories", payload);
+}
+
+export function createRagProject(payload: {
+  category_group: string;
+  name: string;
+  aliases: string[];
+  slang_terms?: string[];
+  core_topics: string[];
+  owner: string;
+  owner_contact?: string;
+}) {
+  return request<ProjectCatalogItem>("/kb/projects", payload);
 }

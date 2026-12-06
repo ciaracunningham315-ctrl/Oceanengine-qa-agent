@@ -32,7 +32,7 @@ function chat(query: string, role = "general_ops") {
 test("social and general questions bypass knowledge tools at every role", async t => {
   const calls = routeApi(t);
   for (const [query, expected] of [
-    ["你好", /^你好！我是知序/],
+    ["你好", /^你好！我是好有效/],
     ["你能帮我做什么？", /查巨量广告/],
     ["ROI 怎么算？", /产出除以投入/],
     ["全域投放超成本了，先查哪些指标？", /展示成本、点击率和转化率/],
@@ -177,4 +177,35 @@ test("authorized evidence explicitly scoped to an overseas market can answer the
   const result = await chat("巨量千川的 TikTok Shop 跨境投放项目结算周期是什么？", "qianchuan_ops");
   assert.equal(result.action, "direct_answer");
   assert.deepEqual(result.citations.map(citation => citation.doc_id), ["qianchuan:110"]);
+});
+
+test("low-relevance non-business queries stop before project lock and avoid naming a project owner", async t => {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    calls.push({ path, body: JSON.parse(String(init.body)) });
+    assert.equal(path, "/kb/route-profiles");
+    return Response.json({
+      candidates: [
+        { project_id: "ocean_ad", score: 0.04535 },
+        { project_id: "local_ads", score: 0.02125 },
+      ],
+    });
+  });
+  const result = await chat("现在几点了");
+  assert.equal(result.action, "insufficient_evidence_guide");
+  assert.match(result.answer, /不属于团队业务知识库覆盖范围/);
+  assert(!result.answer.includes("陈明"));
+  assert.deepEqual(result.citations, []);
+  assert(calls.every(({ path }) => path === "/kb/route-profiles"));
+  assert(result.trace.some(event => event.event === "scope_outside_collection" && event.details.reason === "low_route_relevance"));
+});
+
+test("identical rewritten search queries stop retrying early instead of repeating the same lookup", async t => {
+  const calls = routeApi(t, [], { blocked_by_acl: false, restricted_owner: null });
+  const result = await chat("巨量广告某未上线新名词");
+  assert.equal(result.action, "insufficient_evidence_guide");
+  const searches = calls.filter(({ path }) => path === "/kb/search");
+  assert.equal(searches.length, 1);
+  assert.equal(calls.filter(({ path }) => path === "/kb/blind-acl-probe").length, 1);
 });

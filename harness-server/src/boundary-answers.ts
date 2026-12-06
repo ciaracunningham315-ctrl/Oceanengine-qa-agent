@@ -141,6 +141,13 @@ export function insufficientEvidenceAnswer(route: Route, searchedProjects: reado
   const project = route.projects[0] ?? "global";
   const owner = contact(project);
   const scope = route.external_scope;
+  if (route.intent === "out_of_scope" && !scope) {
+    const covered = registry.projects.map(({ project_id }) => projectLabel(project_id)).join("、");
+    return [
+      "当前问题不属于团队业务知识库覆盖范围，暂无法在知识库中核实。",
+      `好有效目前专注解答 ${covered} 的业务规则、项目口径差异、版本沿革及投放排查问题。如需查询具体业务规则，请说明对应的业务线和核对条件。`,
+    ].join("\n\n");
+  }
   const paragraphs: string[] = [];
   if (searched) {
     paragraphs.push(`在 ${searched} 的可访问知识库资料中，未找到可核实这项问题${requested}的有效依据。`);

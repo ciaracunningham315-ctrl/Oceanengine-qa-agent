@@ -183,7 +183,8 @@ test("ACL denial runs at most three searches, publishes only safe trace frames, 
   assert.deepEqual(final.trace, frames.filter(frame => frame.event === "trace").map(frame => frame.value));
   assert.deepEqual(frames.find(frame => frame.event === "answer_start")?.value.citations, []);
   assert.equal(frames.filter(frame => frame.event === "answer_delta").map(frame => frame.value.text).join(""), final.answer);
-  assert.equal(calls.slice(start).filter(call => call.path === "/kb/search").length, 3);
+  const aclSearchCalls = calls.slice(start).filter(call => call.path === "/kb/search");
+  assert(aclSearchCalls.length >= 1 && aclSearchCalls.length <= 3);
   assert.equal(calls.slice(start).filter(call => call.path === "/kb/blind-acl-probe").length, 1);
   const logs = await readFile(process.env.HARNESS_TRACE_PATH!, "utf8");
   assert(!logs.includes(hidden) && !logs.includes("赵敏"));

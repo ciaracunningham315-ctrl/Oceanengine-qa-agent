@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from threading import RLock
 from unicodedata import normalize
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 import json
 import logging
 import os
@@ -25,7 +25,40 @@ CHUNKS = "knowledge_chunks"
 PROFILES = "project_profiles"
 CURRENT = ("active", "pending_confirmation")
 HISTORY = ("active", "deprecated")
+VALID_SOURCE_TYPES = ("product_doc", "project_plan", "meeting_minutes", "group_chat", "case_study")
+AUTHORITY_TO_SOURCE_TYPE = {
+    "L1_official_doc": "product_doc",
+    "L1_internal_restricted": "project_plan",
+    "L2_meeting_minutes": "meeting_minutes",
+    "L2_case_study": "case_study",
+    "L3_chat_discussion": "group_chat",
+}
+BUILTIN_CATEGORIES = (
+    {
+        "category_id": "CAT_GLOBAL_COMPLIANCE",
+        "name": "全局合规与风控",
+        "description": "平台通用合规规范、服务积分、骗赔作弊治理、申诉有效期与商务风控制度",
+        "is_builtin": True,
+    },
+    {
+        "category_id": "CAT_COMMERCIAL_ADS",
+        "name": "商业广告投放",
+        "description": "巨量广告、巨量千川、巨量本地推等商业投放业务线规则与运营沉淀",
+        "is_builtin": True,
+    },
+)
 log = logging.getLogger(__name__)
+
+
+def infer_source_type(authority_level, source_type=None):
+    if source_type in VALID_SOURCE_TYPES:
+        return source_type
+    return AUTHORITY_TO_SOURCE_TYPE.get(authority_level, "product_doc")
+
+
+def make_excerpt(body, limit=180):
+    compact = " ".join((body or "").split())
+    return compact[:limit] + ("…" if len(compact) > limit else "")
 
 
 def load_json(path):
@@ -69,15 +102,18 @@ class KnowledgeStore:
         config = self.find_config("project_registry.json")
         registry = load_json(config)
         self.roles = {role: frozenset(meta["user_acl"]) for role, meta in registry["roles"].items()}
-        self.projects = {
+        self._builtin_projects = {
             project["project_id"]: {
                 **project,
                 "category_group": project.get("category_group") or (
                     "CAT_GLOBAL_COMPLIANCE" if project["project_id"] == "global" else "CAT_COMMERCIAL_ADS"
                 ),
+                "is_builtin": True,
             }
             for project in registry["projects"]
         }
+        self.categories = {item["category_id"]: dict(item) for item in BUILTIN_CATEGORIES}
+        self.projects = {key: dict(value) for key, value in self._builtin_projects.items()}
         scenarios = load_json(self.find_config("update_scenarios.json"))
         self.scenarios = {scenario["scenario_id"]: scenario for scenario in scenarios["scenarios"]}
         self.qdrant = QdrantClient(path=str(self.storage / "qdrant"))
@@ -123,7 +159,8 @@ class KnowledgeStore:
                     updated_at TEXT, ingested_at TEXT NOT NULL, valid_until TEXT,
                     superseded_by TEXT, supersedes TEXT, related_l1_doc_ids_json TEXT NOT NULL,
                     is_core_labeled INTEGER NOT NULL, file_path TEXT, source_url TEXT,
-                    section_path TEXT NOT NULL, version TEXT NOT NULL, body TEXT NOT NULL
+                    section_path TEXT NOT NULL, version TEXT NOT NULL, body TEXT NOT NULL,
+                    source_type TEXT
                 );
                 CREATE INDEX IF NOT EXISTS doc_search ON documents(project_id, status);
                 CREATE INDEX IF NOT EXISTS doc_successor ON documents(superseded_by);
@@ -139,8 +176,25 @@ class KnowledgeStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS categories (
+                    category_id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+                    is_builtin INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS projects (
+                    project_id TEXT PRIMARY KEY, category_group TEXT NOT NULL, name TEXT NOT NULL,
+                    aliases_json TEXT NOT NULL, slang_terms_json TEXT NOT NULL,
+                    core_topics_json TEXT NOT NULL, owner TEXT NOT NULL, owner_contact TEXT,
+                    default_acl_json TEXT NOT NULL, is_builtin INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+            # 幂等迁移旧库，确保 documents 表具备 source_type 列
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(documents)")}
+            if "source_type" not in columns:
+                db.execute("ALTER TABLE documents ADD COLUMN source_type TEXT")
+            self.seed_catalog(db)
+            self.reload_catalog(db)
             if not self.setting(db, "seeded"):
                 self.seed(db)
                 self.set_setting(db, "seeded", True)
@@ -161,6 +215,166 @@ class KnowledgeStore:
             self.refresh_profiles(db)
         self.index_available = True
 
+    def seed_catalog(self, db):
+        now = utc_now()
+        for category in BUILTIN_CATEGORIES:
+            db.execute(
+                "INSERT OR IGNORE INTO categories (category_id, name, description, is_builtin, created_at) VALUES (?, ?, ?, ?, ?)",
+                (category["category_id"], category["name"], category["description"], 1, now),
+            )
+        for project in self._builtin_projects.values():
+            db.execute(
+                """
+                INSERT OR IGNORE INTO projects (
+                    project_id, category_group, name, aliases_json, slang_terms_json,
+                    core_topics_json, owner, owner_contact, default_acl_json, is_builtin, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    project["project_id"], project["category_group"], project["name"],
+                    json.dumps(project.get("aliases") or [], ensure_ascii=False),
+                    json.dumps(project.get("slang_terms") or [], ensure_ascii=False),
+                    json.dumps(project.get("core_topics") or [], ensure_ascii=False),
+                    project["owner"], project.get("owner_contact"),
+                    json.dumps(project.get("default_acl") or ["public", "general_ops"], ensure_ascii=False),
+                    1, now,
+                ),
+            )
+
+    def reload_catalog(self, db):
+        categories = {}
+        for row in db.execute("SELECT * FROM categories ORDER BY is_builtin DESC, rowid ASC"):
+            categories[row["category_id"]] = {
+                "category_id": row["category_id"],
+                "name": row["name"],
+                "description": row["description"],
+                "is_builtin": bool(row["is_builtin"]),
+                "created_at": row["created_at"],
+            }
+        self.categories = categories
+        projects = {}
+        for row in db.execute("SELECT * FROM projects ORDER BY is_builtin DESC, rowid ASC"):
+            builtin = self._builtin_projects.get(row["project_id"], {})
+            projects[row["project_id"]] = {
+                **builtin,
+                "project_id": row["project_id"],
+                "category_group": row["category_group"],
+                "name": row["name"],
+                "scope": builtin.get("scope", "L2_project"),
+                "aliases": json.loads(row["aliases_json"]),
+                "slang_terms": json.loads(row["slang_terms_json"]),
+                "core_topics": json.loads(row["core_topics_json"]),
+                "owner": row["owner"],
+                "owner_contact": row["owner_contact"],
+                "default_acl": json.loads(row["default_acl_json"]),
+                "is_builtin": bool(row["is_builtin"]),
+                "created_at": row["created_at"],
+            }
+        self.projects = projects
+        if "finance_admin" in self.roles:
+            dynamic_internals = {
+                f"{pid}_internal" for pid in self.projects if pid != "global"
+            }
+            self.roles["finance_admin"] = frozenset(self.roles["finance_admin"] | dynamic_internals)
+
+    def known_acl_groups(self):
+        groups = set().union(*self.roles.values())
+        for project_id, project in self.projects.items():
+            groups.update(project.get("default_acl") or [])
+            if project_id != "global":
+                groups.add(f"{project_id}_internal")
+        return groups
+
+    def acl_scopes(self):
+        scopes = [
+            {"key": "public", "label": "全员公开", "level": "public"},
+            {"key": "general_ops", "label": "通用运营基础", "level": "public"},
+        ]
+        for project_id, project in self.projects.items():
+            if project_id == "global":
+                continue
+            scopes.append({
+                "key": f"{project_id}_internal",
+                "label": f"{project['name']} 内部",
+                "category_group": project["category_group"],
+                "project_id": project_id,
+                "level": "project",
+            })
+        scopes.append({
+            "key": "finance_admin",
+            "label": "财务与系统管理员",
+            "category_group": "CAT_GLOBAL_COMPLIANCE",
+            "project_id": "global",
+            "level": "admin",
+        })
+        return scopes
+
+    def create_category(self, db, name, description=""):
+        clean_name = name.strip()
+        if any(item["name"] == clean_name for item in self.categories.values()):
+            raise ValueError("Category name already exists")
+        category_id = f"CAT_{uuid4().hex[:8].upper()}"
+        now = utc_now()
+        with db:
+            db.execute(
+                "INSERT INTO categories (category_id, name, description, is_builtin, created_at) VALUES (?, ?, ?, 0, ?)",
+                (category_id, clean_name, description.strip(), now),
+            )
+        self.reload_catalog(db)
+        return {
+            "category_id": category_id,
+            "name": clean_name,
+            "description": description.strip(),
+            "is_builtin": False,
+            "projects": [],
+        }
+
+    def create_project(self, db, category_group, name, aliases, slang_terms, core_topics, owner, owner_contact=None):
+        if category_group not in self.categories:
+            raise KeyError("Unknown category_group")
+        clean_name = name.strip()
+        if any(item["name"] == clean_name for item in self.projects.values()):
+            raise ValueError("Project name already exists")
+        project_id = f"proj_{uuid4().hex[:8]}"
+        clean_aliases = list(dict.fromkeys([clean_name, *(item.strip() for item in aliases if item.strip())]))
+        clean_slang = list(dict.fromkeys(item.strip() for item in slang_terms if item.strip()))
+        clean_topics = list(dict.fromkeys(item.strip() for item in core_topics if item.strip()))
+        default_acl = [f"{project_id}_internal"]
+        now = utc_now()
+        with db:
+            db.execute(
+                """
+                INSERT INTO projects (
+                    project_id, category_group, name, aliases_json, slang_terms_json,
+                    core_topics_json, owner, owner_contact, default_acl_json, is_builtin, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    project_id, category_group, clean_name,
+                    json.dumps(clean_aliases, ensure_ascii=False),
+                    json.dumps(clean_slang, ensure_ascii=False),
+                    json.dumps(clean_topics, ensure_ascii=False),
+                    owner.strip(), owner_contact.strip() if owner_contact else None,
+                    json.dumps(default_acl, ensure_ascii=False), now,
+                ),
+            )
+        self.reload_catalog(db)
+        self.refresh_profiles(db)
+        return {
+            "project_id": project_id,
+            "category_group": category_group,
+            "name": clean_name,
+            "aliases": clean_aliases,
+            "core_topics": clean_topics,
+            "owner": owner.strip(),
+            "owner_contact": owner_contact.strip() if owner_contact else None,
+            "default_acl": default_acl,
+            "is_builtin": False,
+            "counts": {
+                "total": 0, "active": 0, "pending_confirmation": 0, "deprecated": 0, "pending_update": 0,
+            },
+        }
+
     def seed(self, db):
         data = load_json(self.find_config("corpus_metadata.json"))
         for metadata in data["documents"]:
@@ -176,23 +390,24 @@ class KnowledgeStore:
         project = self.projects[metadata["project_id"]]
         title = metadata["title"]
         section_path = category_path or title
+        source_type = infer_source_type(metadata["authority_level"], metadata.get("source_type"))
         db.execute(
             """
             INSERT INTO documents (
                 doc_id, title, project_id, category_group, scope, authority_level, status,
                 acl_json, owner, effective_date, updated_at, ingested_at, valid_until,
                 superseded_by, supersedes, related_l1_doc_ids_json, is_core_labeled,
-                file_path, source_url, section_path, version, body
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                file_path, source_url, section_path, version, body, source_type
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 doc_id, title, project["project_id"], project["category_group"],
-                metadata.get("scope", project["scope"]), metadata["authority_level"], metadata["status"],
+                metadata.get("scope", project.get("scope", "L2_project")), metadata["authority_level"], metadata["status"],
                 json.dumps(metadata.get("acl", project["default_acl"])), metadata.get("owner", project["owner"]),
                 timestamp(metadata.get("effective_date")), timestamp(metadata.get("updated_at")) or utc_now(),
                 utc_now(), timestamp(metadata.get("valid_until")), metadata.get("superseded_by"), metadata.get("supersedes"),
                 json.dumps(metadata.get("related_l1_doc_ids") or []), bool(metadata.get("is_core_labeled")),
-                path, metadata.get("source_url"), section_path, metadata.get("version", "v1"), text,
+                path, metadata.get("source_url"), section_path, metadata.get("version", "v1"), text, source_type,
             ),
         )
         db.executemany(
@@ -218,6 +433,7 @@ class KnowledgeStore:
         document["acl"] = json.loads(document.pop("acl_json"))
         document["related_l1_doc_ids"] = json.loads(document.pop("related_l1_doc_ids_json"))
         document["is_core_labeled"] = bool(document["is_core_labeled"])
+        document["source_type"] = infer_source_type(document["authority_level"], document.get("source_type"))
         return document
 
     def get_doc(self, db, doc_id):
